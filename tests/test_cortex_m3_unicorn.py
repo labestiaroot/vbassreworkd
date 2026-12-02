@@ -1,0 +1,1140 @@
+#!/usr/bin/env python3
+"""
+ARM Cortex-M3 (Toshiba TMPM330) Binary Emulator Test Suite using Unicorn Engine.
+
+Loads the compiled and patched firmware binary `build/volca_bass_reworkd.bin`
+(65,536 B) into an emulated Cortex-M3 (`UC_ARCH_ARM`, `UC_MODE_THUMB | UC_MODE_MCLASS`)
+and executes real Thumb-2 machine instructions byte-for-byte across 8 scenarios
+(T-EMU-01..T-EMU-08) to verify hooks, trampolines, registers, stack headroom,
+SRAM/Flash protection, and O(1) DSP ISR latency.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import struct
+import sys
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+
+from unicorn import (
+    UC_ARCH_ARM,
+    UC_ERR_WRITE_PROT,
+    UC_HOOK_CODE,
+    UC_HOOK_MEM_WRITE,
+    UC_HOOK_MEM_WRITE_PROT,
+    UC_MODE_MCLASS,
+    UC_MODE_THUMB,
+    UC_PROT_EXEC,
+    UC_PROT_READ,
+    UC_PROT_WRITE,
+    Uc,
+    UcError,
+)
+from unicorn.arm_const import (
+    UC_ARM_REG_CPSR,
+    UC_ARM_REG_LR,
+    UC_ARM_REG_PC,
+    UC_ARM_REG_R0,
+    UC_ARM_REG_R1,
+    UC_ARM_REG_R2,
+    UC_ARM_REG_R3,
+    UC_ARM_REG_R4,
+    UC_ARM_REG_R5,
+    UC_ARM_REG_R6,
+    UC_ARM_REG_R7,
+    UC_ARM_REG_R8,
+    UC_ARM_REG_R9,
+    UC_ARM_REG_R10,
+    UC_ARM_REG_R11,
+    UC_ARM_REG_R12,
+    UC_ARM_REG_SP,
+)
+
+WORKSPACE_ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_FW_BIN_PATH = WORKSPACE_ROOT / "build" / "volca_bass_reworkd.bin"
+
+# Toshiba TMPM330 / Volca Bass Memory Map
+FLASH_BASE = 0x00000000
+FLASH_SIZE = 0x00010000  # 64 KB (0x0000..0xFFFF)
+USER_FLASH_BASE = 0x00010000
+USER_FLASH_SIZE = 0x00010000  # 64 KB (0x10000..0x1FFFF)
+SENTINEL_BASE = 0x00020000
+SENTINEL_SIZE = 0x00001000
+SENTINEL_RET = 0x00020000
+
+SRAM_BASE = 0x20000000
+SRAM_SIZE = 0x00002000  # 8 KB (0x20000000..0x20001FFF)
+SP_INIT = 0x20002000
+SP_MIN_SAFE_GUARD = 0x20001C80  # Must stay strictly > 0x20001C80 (>= 896 B headroom)
+SRAM_OVERLAY_FORBIDDEN_END = 0x200001FF
+
+MMIO_BASE = 0x40000000
+MMIO_SIZE = 0x00100000  # 1 MB
+BITBAND_BASE = 0x42000000
+BITBAND_SIZE = 0x01000000  # 16 MB
+SYS_BUS_BASE = 0xE000E000
+SYS_BUS_SIZE = 0x00002000  # 8 KB NVIC/SCB
+
+# REWORKD Fixed Addresses
+REWORKD_CAVE_START = 0x0000B800
+REWORKD_SRAM_BASE = 0x20001BB4
+REWORKD_SRAM_SIZE = 76
+REWORKD_SRAM_MAGIC = 0x5257
+REWORKD_NOTE_NONE = 0xFF
+
+# Stock RAM Anchors
+RAM_UART_PARSER = 0x20000410
+RAM_CLOCK_ENGINE = 0x20000450
+RAM_MIDI_TX_EN = 0x20000790
+RAM_SYNTH_STATE = 0x200008BC
+RAM_GLOB_CACHE = 0x20000F54
+RAM_TOUCH_STATE = 0x20000F70
+RAM_DSP_STATE = 0x20001000
+RAM_PATTERN_BANK = 0x200012B4
+RAM_ACTIVE_PAT = 0x20001AB4
+ROM_FACTORY_PAT = 0x0000AF48
+
+# GLOB Record Constants
+GLOB_MAGIC = 0x424F4C47  # 'GLOB' LE
+GLOB_DEFAULT_FLAGS = 0x0061
+
+# WDT MMIO Registers
+WDT_WDMOD_ADDR = 0x40040000
+WDT_WDCR_ADDR = 0x40040004
+
+
+class Tmpm330Emulator:
+    """Real Thumb-2 Cortex-M3 emulator for volca_bass_reworkd.bin."""
+
+    def __init__(self, fw_bytes: bytes) -> None:
+        if len(fw_bytes) != FLASH_SIZE:
+            raise AssertionError(f"Expected {FLASH_SIZE} B firmware, got {len(fw_bytes)} B")
+        self.fw_bytes = fw_bytes
+
+        self.uc = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
+
+        # 1. Main Flash 64 KB (READ | EXEC only -> any write faults immediately)
+        self.uc.mem_map(FLASH_BASE, FLASH_SIZE, UC_PROT_READ | UC_PROT_EXEC)
+        self.uc.mem_write(FLASH_BASE, fw_bytes)
+
+        # 2. User Flash 64 KB (erased 0xFF + valid GLOB record in Page 0)
+        self.uc.mem_map(USER_FLASH_BASE, USER_FLASH_SIZE, UC_PROT_READ | UC_PROT_WRITE)
+        self.uc.mem_write(USER_FLASH_BASE, b"\xff" * USER_FLASH_SIZE)
+
+        # 3. Return Sentinel Page
+        self.uc.mem_map(SENTINEL_BASE, SENTINEL_SIZE, UC_PROT_READ | UC_PROT_EXEC)
+        # Fill with Thumb NOP (0xBF00 -> 00 bf)
+        self.uc.mem_write(SENTINEL_BASE, b"\x00\xbf" * (SENTINEL_SIZE // 2))
+
+        # 4. 8 KB SRAM
+        self.uc.mem_map(SRAM_BASE, SRAM_SIZE, UC_PROT_READ | UC_PROT_WRITE)
+        self.reset_sram()
+        self.seed_glob_record(flags=GLOB_DEFAULT_FLAGS, midi_ch=0)
+
+        # 5. Peripherals MMIO, Bit-Band Alias, NVIC/SCB
+        self.uc.mem_map(MMIO_BASE, MMIO_SIZE, UC_PROT_READ | UC_PROT_WRITE)
+        self.uc.mem_map(BITBAND_BASE, BITBAND_SIZE, UC_PROT_READ | UC_PROT_WRITE)
+        self.uc.mem_map(SYS_BUS_BASE, SYS_BUS_SIZE, UC_PROT_READ | UC_PROT_WRITE)
+
+        # Telemetry & Guards
+        self.flash_write_attempts: List[Tuple[int, int, int]] = []
+        self.sram_overlay_writes: List[Tuple[int, int, int]] = []
+        self.wdt_writes: List[Tuple[int, int, int]] = []
+        self.min_sp: int = SP_INIT
+        self.last_run_insns: int = 0
+        self.executed_addrs: Set[int] = set()
+        self.recent_pcs: List[int] = []
+        self._stop_addr: Optional[int] = None
+        self.watch_addrs: Dict[int, List[Dict[str, int]]] = {}
+        self.callee_events: List[Dict[str, Any]] = []
+        self.stock_callees: Dict[int, Callable[[], None]] = {}
+        self.allow_stock_pass_once: Set[int] = set()
+
+        self._install_hooks()
+        self._register_stock_callees()
+
+    def reset_sram(self) -> None:
+        self.uc.mem_write(SRAM_BASE, b"\x00" * SRAM_SIZE)
+        # Initialize stock synth state defaults needed by stock routines
+        # synth[0xA0..0xA3] = 0xFFFFFFFF (empty LIFO stack)
+        self.write_u32(RAM_SYNTH_STATE + 0xA0, 0xFFFFFFFF)
+        # synth[0x7F] = 0xFF (no active step note)
+        self.write_u8(RAM_SYNTH_STATE + 0x7F, 0xFF)
+        self.write_u8(RAM_SYNTH_STATE + 0x12, 100)
+        # Default UART TX enable guards
+        self.write_u8(RAM_MIDI_TX_EN, 1)
+        self.write_u8(RAM_UART_PARSER + 0x26, 1)
+        self.write_u32(RAM_DSP_STATE + 0x00, 0x00500000)
+
+    def seed_glob_record(self, flags: int = GLOB_DEFAULT_FLAGS, midi_ch: int = 0) -> None:
+        page = bytearray(b"\xff" * 256)
+        struct.pack_into("<IIHB", page, 0x00, GLOB_MAGIC, 0, flags & 0xFFFF, midi_ch & 0x0F)
+        struct.pack_into("<I", page, 0xFC, GLOB_MAGIC)
+        self.uc.mem_write(USER_FLASH_BASE, bytes(page))
+        # Also mirror into stock GLOB cache if applicable
+        glob_cache_ptr = self.read_fw_u32(0x74B0)
+        if SRAM_BASE <= glob_cache_ptr < SRAM_BASE + SRAM_SIZE - 0x20:
+            self.write_u16(glob_cache_ptr + 0x14, flags & 0xFFFF)
+            self.write_u8(glob_cache_ptr + 0x16, midi_ch & 0x0F)
+
+    def read_glob_flags_flash(self) -> int:
+        return self.read_u16(USER_FLASH_BASE + 0x08)
+
+    def read_midi_ch_flash(self) -> int:
+        return self.read_u8(USER_FLASH_BASE + 0x0A) & 0x0F
+
+    def read_fw_u32(self, addr: int) -> int:
+        return struct.unpack_from("<I", self.fw_bytes, addr)[0]
+
+    def read_u8(self, addr: int) -> int:
+        return self.uc.mem_read(addr, 1)[0]
+
+    def read_u16(self, addr: int) -> int:
+        return struct.unpack("<H", self.uc.mem_read(addr, 2))[0]
+
+    def read_u32(self, addr: int) -> int:
+        return struct.unpack("<I", self.uc.mem_read(addr, 4))[0]
+
+    def write_u8(self, addr: int, val: int) -> None:
+        self.uc.mem_write(addr, bytes([val & 0xFF]))
+
+    def write_u16(self, addr: int, val: int) -> None:
+        self.uc.mem_write(addr, struct.pack("<H", val & 0xFFFF))
+
+    def write_u32(self, addr: int, val: int) -> None:
+        self.uc.mem_write(addr, struct.pack("<I", val & 0xFFFFFFFF))
+
+    def read_cstr(self, addr: int, max_len: int = 16) -> str:
+        raw = bytes(self.uc.mem_read(addr, max_len))
+        nul = raw.find(b"\x00")
+        if nul != -1:
+            raw = raw[:nul]
+        return raw.decode("ascii", errors="replace")
+
+    def read_reworkd_sram(self) -> Dict[str, Any]:
+        raw = bytes(self.uc.mem_read(REWORKD_SRAM_BASE, REWORKD_SRAM_SIZE))
+        magic, voice_mode, voice_cursor = struct.unpack_from("<HBB", raw, 0x00)
+        vco_notes = list(raw[0x04:0x07])
+        vco_wave_mask = raw[0x07]
+        vco_mute_mask = raw[0x08]
+        vco_oct_packed = struct.unpack_from("<b", raw, 0x09)[0]
+        lfsr16 = struct.unpack_from("<H", raw, 0x0A)[0]
+        arp_cfg, arp_div, arp_gate, arp_count, arp_step_idx, arp_dir_oct, arp_active_note, arp_tick_rem = raw[0x0C:0x14]
+        arp_notes = list(raw[0x14:0x24])
+        arp_sorted = list(raw[0x24:0x34])
+        vcf_adsr = list(raw[0x34:0x38])
+        vca_adsr = list(raw[0x38:0x3C])
+        vel_cfg, lfo_cfg, lfo_cutoff_depth, lfo_amp_depth, lfo_phase_hi = raw[0x3C:0x41]
+        mod_wheel, cutoff_cc74, reso_cc71, seq_swing, seq_vel_default, step_edit_idx, glob_pending = raw[0x41:0x48]
+        ext_status = struct.unpack_from("<I", raw, 0x48)[0]
+        return {
+            "magic": magic,
+            "voice_mode": voice_mode,
+            "voice_cursor": voice_cursor,
+            "vco_notes": vco_notes,
+            "vco_wave_mask": vco_wave_mask,
+            "vco_mute_mask": vco_mute_mask,
+            "vco_oct_packed": vco_oct_packed,
+            "lfsr16": lfsr16,
+            "arp_cfg": arp_cfg,
+            "arp_div": arp_div,
+            "arp_gate": arp_gate,
+            "arp_count": arp_count,
+            "arp_step_idx": arp_step_idx,
+            "arp_dir_oct": arp_dir_oct,
+            "arp_active_note": arp_active_note,
+            "arp_tick_rem": arp_tick_rem,
+            "arp_notes": arp_notes,
+            "arp_sorted": arp_sorted,
+            "vcf_adsr": vcf_adsr,
+            "vca_adsr": vca_adsr,
+            "vel_cfg": vel_cfg,
+            "lfo_cfg": lfo_cfg,
+            "lfo_cutoff_depth": lfo_cutoff_depth,
+            "lfo_amp_depth": lfo_amp_depth,
+            "lfo_phase_hi": lfo_phase_hi,
+            "mod_wheel": mod_wheel,
+            "cutoff_cc74": cutoff_cc74,
+            "reso_cc71": reso_cc71,
+            "seq_swing": seq_swing,
+            "seq_vel_default": seq_vel_default,
+            "step_edit_idx": step_edit_idx,
+            "glob_pending": glob_pending,
+            "ext_status": ext_status,
+        }
+
+    def _install_hooks(self) -> None:
+        # Flash write guard (0x0000..0xFFFF incl. PSoC 0xE000..0xFFFF)
+        self.uc.hook_add(
+            UC_HOOK_MEM_WRITE_PROT,
+            self._on_flash_write_prot,
+            begin=FLASH_BASE,
+            end=FLASH_BASE + FLASH_SIZE - 1,
+        )
+
+        # Forbidden v2.01 SRAM overlay zone guard (0x20000000..0x200001FF)
+        self.uc.hook_add(
+            UC_HOOK_MEM_WRITE,
+            self._on_overlay_sram_write,
+            begin=SRAM_BASE,
+            end=SRAM_OVERLAY_FORBIDDEN_END,
+        )
+
+        # WDT MMIO write observer (0x40040000..0x40040007)
+        self.uc.hook_add(
+            UC_HOOK_MEM_WRITE,
+            self._on_wdt_write,
+            begin=WDT_WDMOD_ADDR,
+            end=WDT_WDCR_ADDR + 3,
+        )
+
+        # Code execution hook across Flash + User Flash
+        self.uc.hook_add(
+            UC_HOOK_CODE,
+            self._on_code,
+            begin=FLASH_BASE,
+            end=SENTINEL_BASE + SENTINEL_SIZE - 1,
+        )
+
+    def _on_flash_write_prot(self, uc: Uc, access: int, address: int, size: int, value: int, user_data: Any) -> bool:
+        self.flash_write_attempts.append((address, size, value))
+        return False  # Abort emulation with UC_ERR_WRITE_PROT
+
+    def _on_overlay_sram_write(self, uc: Uc, access: int, address: int, size: int, value: int, user_data: Any) -> None:
+        self.sram_overlay_writes.append((address, size, value))
+
+    def _on_wdt_write(self, uc: Uc, access: int, address: int, size: int, value: int, user_data: Any) -> None:
+        pc = uc.reg_read(UC_ARM_REG_PC)
+        self.wdt_writes.append((address, value, pc))
+
+    def _simulate_bx_lr(self) -> None:
+        lr = self.uc.reg_read(UC_ARM_REG_LR)
+        # Keep Thumb bit set in CPSR and jump to LR
+        cpsr = self.uc.reg_read(UC_ARM_REG_CPSR)
+        self.uc.reg_write(UC_ARM_REG_CPSR, cpsr | 0x20)
+        self.uc.reg_write(UC_ARM_REG_PC, lr | 1)
+
+    def _on_code(self, uc: Uc, address: int, size: int, user_data: Any) -> None:
+        if self._stop_addr is not None and address == self._stop_addr and self.last_run_insns > 0:
+            uc.emu_stop()
+            return
+
+        self.last_run_insns += 1
+        self.executed_addrs.add(address)
+        self.recent_pcs.append(address)
+        if len(self.recent_pcs) > 24:
+            self.recent_pcs.pop(0)
+
+        sp = uc.reg_read(UC_ARM_REG_SP)
+        if SRAM_BASE <= sp <= SP_INIT and sp < self.min_sp:
+            self.min_sp = sp
+
+        if address in self.watch_addrs:
+            self.watch_addrs[address].append({
+                "r0": uc.reg_read(UC_ARM_REG_R0),
+                "r1": uc.reg_read(UC_ARM_REG_R1),
+                "r2": uc.reg_read(UC_ARM_REG_R2),
+                "r3": uc.reg_read(UC_ARM_REG_R3),
+                "r4": uc.reg_read(UC_ARM_REG_R4),
+                "r5": uc.reg_read(UC_ARM_REG_R5),
+                "sp": sp,
+                "lr": uc.reg_read(UC_ARM_REG_LR),
+            })
+
+        if address in self.stock_callees:
+            if address in self.allow_stock_pass_once:
+                self.allow_stock_pass_once.remove(address)
+                return
+            self.stock_callees[address]()
+
+    def _record_callee(self, name: str, addr: int, **kwargs: Any) -> None:
+        ev = {"name": name, "addr": addr}
+        ev.update(kwargs)
+        self.callee_events.append(ev)
+
+    def _register_stock_callees(self) -> None:
+        # Helper factory for simple void(void) stock routines
+        def make_void_stub(addr: int, name: str) -> Callable[[], None]:
+            def _handler() -> None:
+                self._record_callee(name, addr)
+                self._simulate_bx_lr()
+            return _handler
+
+        # FUN_00000670(step, bit_val)
+        def h_0670() -> None:
+            r0 = self.uc.reg_read(UC_ARM_REG_R0)
+            r1 = self.uc.reg_read(UC_ARM_REG_R1)
+            self._record_callee("FUN_00000670", 0x0670, step=r0, bit_val=r1)
+            self._simulate_bx_lr()
+
+        # FUN_000009c4() -> base MIDI channel
+        def h_09c4() -> None:
+            ch = self.read_midi_ch_flash()
+            self._record_callee("FUN_000009c4", 0x09C4, ret=ch)
+            self.uc.reg_write(UC_ARM_REG_R0, ch)
+            self._simulate_bx_lr()
+
+        # FUN_00001054(str4_ptr, pos, len)
+        def h_1054() -> None:
+            ptr = self.uc.reg_read(UC_ARM_REG_R0)
+            r1 = self.uc.reg_read(UC_ARM_REG_R1)
+            r2 = self.uc.reg_read(UC_ARM_REG_R2)
+            text = self.read_cstr(ptr, 8)
+            self._record_callee("FUN_00001054", 0x1054, str4=text, ptr=ptr, pos=r1, len=r2)
+            self._simulate_bx_lr()
+
+        # FUN_00001bcc(byte)
+        def h_1bcc() -> None:
+            b = self.uc.reg_read(UC_ARM_REG_R0) & 0xFF
+            self._record_callee("FUN_00001bcc", 0x1BCC, byte=b)
+            self._simulate_bx_lr()
+
+        # FUN_00004314(vco_mask, velocity)
+        def h_4314() -> None:
+            mask = self.uc.reg_read(UC_ARM_REG_R0) & 0xFF
+            vel = self.uc.reg_read(UC_ARM_REG_R1) & 0xFF
+            self._record_callee("FUN_00004314", 0x4314, vco_mask=mask, velocity=vel)
+            self._simulate_bx_lr()
+
+        # FUN_000044d8(vco_mask)
+        def h_44d8() -> None:
+            mask = self.uc.reg_read(UC_ARM_REG_R0) & 0xFF
+            self._record_callee("FUN_000044d8", 0x44D8, vco_mask=mask)
+            self._simulate_bx_lr()
+
+        # FUN_00004d10(vco_idx, note_q8, mode_flags) -> uint32 (1 = accepted)
+        def h_4d10() -> None:
+            vco = self.uc.reg_read(UC_ARM_REG_R0)
+            note_q8 = self.uc.reg_read(UC_ARM_REG_R1) & 0xFFFF
+            mode_flags = self.uc.reg_read(UC_ARM_REG_R2) & 0xFF
+            self._record_callee("FUN_00004d10", 0x4D10, vco_idx=vco, note_q8=note_q8, mode_flags=mode_flags)
+            self.uc.reg_write(UC_ARM_REG_R0, 1)
+            self._simulate_bx_lr()
+
+        # FUN_00007080(wave_mask_3b)
+        def h_7080() -> None:
+            mask = self.uc.reg_read(UC_ARM_REG_R0) & 0x07
+            self._record_callee("FUN_00007080", 0x7080, wave_mask=mask)
+            self._simulate_bx_lr()
+
+        # FUN_000074a8() -> uint16 GLOB.flags
+        def h_74a8() -> None:
+            flags = self.read_glob_flags_flash()
+            self._record_callee("FUN_000074a8", 0x74A8, ret=flags)
+            self.uc.reg_write(UC_ARM_REG_R0, flags)
+            self._simulate_bx_lr()
+
+        # FUN_000074b4(uint16 flags)
+        def h_74b4() -> None:
+            flags = self.uc.reg_read(UC_ARM_REG_R0) & 0xFFFF
+            self.write_u16(USER_FLASH_BASE + 0x08, flags)
+            glob_cache_ptr = self.read_fw_u32(0x74BC)
+            if SRAM_BASE <= glob_cache_ptr < SRAM_BASE + SRAM_SIZE - 0x20:
+                self.write_u16(glob_cache_ptr + 0x14, flags)
+            self._record_callee("FUN_000074b4", 0x74B4, flags=flags)
+            self._simulate_bx_lr()
+
+        # FUN_00007534(arg)
+        def h_7534() -> None:
+            arg = self.uc.reg_read(UC_ARM_REG_R0)
+            self._record_callee("FUN_00007534", 0x7534, arg=arg)
+            self._simulate_bx_lr()
+
+        # FUN_00007d58(touch_mask, extra)
+        def h_7d58() -> None:
+            mask = self.uc.reg_read(UC_ARM_REG_R0) & 0xFFFF
+            extra = self.uc.reg_read(UC_ARM_REG_R1) & 0xFF
+            self._record_callee("FUN_00007d58", 0x7D58, touch_mask=mask, extra=extra)
+            self._simulate_bx_lr()
+
+        self.stock_callees = {
+            0x00000670: h_0670,
+            0x000009C4: h_09c4,
+            0x00001054: h_1054,
+            0x00001BCC: h_1bcc,
+            0x000024EC: make_void_stub(0x24EC, "FUN_000024ec"),
+            0x000030E8: make_void_stub(0x30E8, "FUN_000030e8"),
+            0x000032D0: make_void_stub(0x32D0, "FUN_000032d0"),
+            0x00004314: h_4314,
+            0x000044D8: h_44d8,
+            0x00004728: make_void_stub(0x4728, "FUN_00004728"),
+            0x00004D10: h_4d10,
+            0x00005594: make_void_stub(0x5594, "FUN_00005594"),
+            0x00007080: h_7080,
+            0x00007230: make_void_stub(0x7230, "FUN_00007230"),
+            0x000074A8: h_74a8,
+            0x000074B4: h_74b4,
+            0x00007534: h_7534,
+            0x00007D58: h_7d58,
+        }
+
+        # Note: in T-EMU-01, Reset calls [0x01A8] (SystemInit / PLL setup).
+        # Intercept only if [0x01A8] points to a stock clock setup routine so PLL poll won't spin.
+        sys_init_ptr = self.read_fw_u32(0x01A8) & ~1
+        if sys_init_ptr != 0 and sys_init_ptr not in self.stock_callees:
+            self.stock_callees[sys_init_ptr] = make_void_stub(sys_init_ptr, f"SystemInit_{sys_init_ptr:#x}")
+
+    def events_named(self, name: str) -> List[Dict[str, Any]]:
+        return [e for e in self.callee_events if e["name"] == name]
+
+    def clear_trace(self) -> None:
+        self.callee_events.clear()
+        self.executed_addrs.clear()
+        self.watch_addrs.clear()
+        self.last_run_insns = 0
+
+    def run_range(
+        self,
+        start_addr: int,
+        until_addr: int,
+        regs: Optional[Dict[int, int]] = None,
+        sp: int = SP_INIT,
+        lr: int = SENTINEL_RET | 1,
+        max_insns: int = 50000,
+    ) -> Tuple[int, int]:
+        """Run Thumb-2 code from start_addr until until_addr, returning (sp_before, sp_after)."""
+        self.last_run_insns = 0
+        self.uc.reg_write(UC_ARM_REG_SP, sp)
+        self.uc.reg_write(UC_ARM_REG_LR, lr)
+        cpsr = self.uc.reg_read(UC_ARM_REG_CPSR)
+        self.uc.reg_write(UC_ARM_REG_CPSR, cpsr | 0x20)
+        if regs:
+            for r_id, val in regs.items():
+                self.uc.reg_write(r_id, val & 0xFFFFFFFF)
+
+        self._stop_addr = until_addr & ~1
+        try:
+            self.uc.emu_start(start_addr | 1, until_addr & ~1, count=max_insns)
+        finally:
+            self._stop_addr = None
+        pc_end = self.uc.reg_read(UC_ARM_REG_PC) & ~1
+        if pc_end != (until_addr & ~1):
+            trace_hex = [hex(p) for p in self.recent_pcs]
+            raise AssertionError(
+                f"Emulation stopped at {pc_end:#010x} instead of {until_addr & ~1:#010x} "
+                f"after {self.last_run_insns} insns; recent_pcs={trace_hex}"
+            )
+        sp_after = self.uc.reg_read(UC_ARM_REG_SP)
+        return sp, sp_after
+
+    def call_fn(
+        self,
+        fn_addr: int,
+        args: Tuple[int, ...] = (),
+        sp: int = SP_INIT,
+        max_insns: int = 50000,
+    ) -> Tuple[int, int, int]:
+        regs: Dict[int, int] = {}
+        arg_regs = [UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3]
+        for idx, val in enumerate(args[:4]):
+            regs[arg_regs[idx]] = val
+        sp_before, sp_after = self.run_range(
+            fn_addr | 1,
+            SENTINEL_RET,
+            regs=regs,
+            sp=sp,
+            lr=SENTINEL_RET | 1,
+            max_insns=max_insns,
+        )
+        r0_ret = self.uc.reg_read(UC_ARM_REG_R0)
+        return r0_ret, sp_before, sp_after
+
+
+# --------------------------------------------------------------------------- #
+# 8 Mandatory Scenarios (T-EMU-01 .. T-EMU-08)
+# --------------------------------------------------------------------------- #
+
+def test_emu_01_reset_wdt(emu: Tmpm330Emulator) -> Dict[str, Any]:
+    emu.reset_sram()
+    emu.clear_trace()
+    emu.wdt_writes.clear()
+
+    vec0_sp = emu.read_fw_u32(0x0000)
+    vec1_reset = emu.read_fw_u32(0x0004)
+    assert vec0_sp == SP_INIT, f"vec[0] SP={vec0_sp:#x} != {SP_INIT:#x}"
+    assert vec1_reset == 0x0000010D, f"vec[1] Reset={vec1_reset:#x} != 0x0000010D"
+
+    sp_before, sp_after = emu.run_range(vec1_reset, 0x00000122, sp=vec0_sp)
+    assert sp_after == sp_before
+
+    wdt_dict = {addr: val for addr, val, _ in emu.wdt_writes}
+    assert wdt_dict.get(WDT_WDMOD_ADDR) == 0x00, f"WDMOD expected 0x00, got {wdt_dict}"
+    assert wdt_dict.get(WDT_WDCR_ADDR) == 0xB1, f"WDCR expected 0xB1, got {wdt_dict}"
+
+    return {
+        "vec0Sp": hex(vec0_sp),
+        "vec1Reset": hex(vec1_reset),
+        "wdmod": wdt_dict[WDT_WDMOD_ADDR],
+        "wdcr": hex(wdt_dict[WDT_WDCR_ADDR]),
+        "insns": emu.last_run_insns,
+    }
+
+
+def test_emu_02_global_menu(emu: Tmpm330Emulator) -> Dict[str, Any]:
+    emu.reset_sram()
+    emu.seed_glob_record(flags=0x0061, midi_ch=0)
+    emu.clear_trace()
+
+    # 1. Step 2 (stock LED/UI path) via patched site 0x0864..0x086C -> bl 0xB800
+    sp_b1, sp_a1 = emu.run_range(
+        0x00000865,
+        0x0000086C,
+        regs={UC_ARM_REG_R6: 2, UC_ARM_REG_R8: 1},
+    )
+    assert sp_a1 == sp_b1
+    c0670 = emu.events_named("FUN_00000670")
+    assert len(c0670) == 1 and c0670[0]["step"] == 2 and c0670[0]["bit_val"] == 1
+
+    # 2. Step 8 (ArPo / ArP1) via patched site 0x0864..0x086C -> bl 0xB800
+    emu.clear_trace()
+    sp_b2, sp_a2 = emu.run_range(
+        0x00000865,
+        0x0000086C,
+        regs={UC_ARM_REG_R6: 8, UC_ARM_REG_R8: 0},
+    )
+    assert sp_a2 == sp_b2
+    c1054_off = emu.events_named("FUN_00001054")
+    assert len(c1054_off) == 1 and c1054_off[0]["str4"] == "ArPo", f"got {c1054_off}"
+
+    emu.clear_trace()
+    sp_b3, sp_a3 = emu.run_range(
+        0x00000865,
+        0x0000086C,
+        regs={UC_ARM_REG_R6: 8, UC_ARM_REG_R8: 1},
+    )
+    assert sp_a3 == sp_b3
+    c1054_on = emu.events_named("FUN_00001054")
+    assert len(c1054_on) == 1 and c1054_on[0]["str4"] == "ArP1", f"got {c1054_on}"
+
+    # 3. Commit via 0x08B8..0x08BE -> bl 0xB804 (bits 8..15 = 0x09 = Arp + Poly3, preserve 0x0061)
+    emu.clear_trace()
+    new_flags = 0x0961
+    sp_b4, sp_a4 = emu.run_range(
+        0x000008B9,
+        0x000008BE,
+        regs={UC_ARM_REG_R4: new_flags},
+    )
+    assert sp_a4 == sp_b4
+    c74b4 = emu.events_named("FUN_000074b4")
+    assert len(c74b4) == 1 and c74b4[0]["flags"] == 0x0961
+    assert (emu.read_glob_flags_flash() & 0x00FF) == 0x0061
+    assert (emu.read_glob_flags_flash() & 0xFF00) == 0x0900
+    sram = emu.read_reworkd_sram()
+    assert sram["magic"] == REWORKD_SRAM_MAGIC
+    assert sram["voice_mode"] == 1  # VB_VOICE_POLY3
+    assert (sram["arp_cfg"] & 0x01) == 0x01
+
+    return {
+        "step2Calls0670": len(c0670),
+        "step8Labels": [c1054_off[0]["str4"], c1054_on[0]["str4"]],
+        "committedFlags": hex(emu.read_glob_flags_flash()),
+        "spBalanced": True,
+    }
+
+
+def test_emu_03_midi_cc_dispatch(emu: Tmpm330Emulator) -> Dict[str, Any]:
+    emu.reset_sram()
+    emu.seed_glob_record(flags=0x0061, midi_ch=0)
+    emu.clear_trace()
+
+    # 1. Stock CC 41 (LFO Rate) -> must NOT enter REWORKD stub 0xB81C
+    _, sp_b, sp_a = emu.call_fn(0x00003AE8, (0, 41, 64))
+    assert sp_a == sp_b
+    assert 0x0000B81C not in emu.executed_addrs, "Stock CC 41 unexpectedly entered REWORKD"
+
+    # 2. REWORKD CCs dispatched via 0x3AE8 -> 0x3BB6 -> 0xB81C -> 0x3BC8
+    seq = [
+        (14, 127),  # Multi-3Ch
+        (14, 30),   # Poly3
+        (74, 100),  # cutoff_cc74 = 100
+        (80, 127),  # arp enable
+        (81, 60),   # arp mode = Up-Down (2)
+        (84, 127),  # arp latch
+    ]
+    for cc, val in seq:
+        emu.clear_trace()
+        _, sp_b, sp_a = emu.call_fn(0x00003AE8, (0, cc, val))
+        assert sp_a == sp_b, f"SP mismatch on CC {cc}"
+        assert 0x0000B81C in emu.executed_addrs, f"CC {cc} did not enter 0xB81C"
+        assert 0x00003BC8 in emu.executed_addrs, f"CC {cc} did not return via 0x3BC8"
+
+    sram = emu.read_reworkd_sram()
+    assert sram["magic"] == REWORKD_SRAM_MAGIC
+    assert sram["voice_mode"] == 1  # Poly3
+    assert sram["cutoff_cc74"] == 100
+    assert (sram["arp_cfg"] & 0x01) == 0x01  # enable
+    assert ((sram["arp_cfg"] & 0x0E) >> 1) == 2  # Up-Down
+    assert (sram["arp_cfg"] & 0x40) == 0x40  # Latch
+
+    # 3. CC 119 = 127 (Panic)
+    emu.clear_trace()
+    _, sp_b, sp_a = emu.call_fn(0x00003AE8, (0, 119, 127))
+    assert sp_a == sp_b
+    assert len(emu.events_named("FUN_00005594")) == 1
+    assert emu.read_reworkd_sram()["arp_count"] == 0
+
+    # 4. CC 123 = 0 (All Notes Off -> stock FUN_00005594 via REWORKD)
+    emu.clear_trace()
+    _, sp_b, sp_a = emu.call_fn(0x00003AE8, (0, 123, 0))
+    assert sp_a == sp_b
+    assert 0x00003BC8 in emu.executed_addrs
+    assert len(emu.events_named("FUN_00005594")) == 1
+
+    return {
+        "sramMagic": hex(sram["magic"]),
+        "voiceMode": sram["voice_mode"],
+        "cutoffCc74": sram["cutoff_cc74"],
+        "arpCfg": hex(sram["arp_cfg"]),
+        "panicAllNotesOffCalls": len(emu.events_named("FUN_00005594")),
+    }
+
+
+def test_emu_04_midi_rx_ext(emu: Tmpm330Emulator) -> Dict[str, Any]:
+    emu.reset_sram()
+    emu.seed_glob_record(flags=0x0061, midi_ch=0)
+
+    # 1. r5 = 0xE0 (Pitch Bend) -> must reach 0x201E with r3 == 0x20000410 and continue to 0x207A
+    emu.clear_trace()
+    emu.write_u8(RAM_UART_PARSER + 0x2C, 0x00)
+    emu.write_u8(RAM_UART_PARSER + 0x2D, 0x60)  # +bend
+    emu.watch_addrs[0x0000201E] = []
+    sp_b, sp_a = emu.run_range(
+        0x00001FE1,
+        0x0000207A,
+        regs={
+            UC_ARM_REG_R3: RAM_UART_PARSER,
+            UC_ARM_REG_R4: 0,
+            UC_ARM_REG_R5: 0xE0,
+        },
+    )
+    assert sp_a == sp_b
+    arrivals = emu.watch_addrs[0x0000201E]
+    assert len(arrivals) == 1, f"Did not reach 0x201E: {arrivals}"
+    assert arrivals[0]["r3"] == RAM_UART_PARSER, f"r3 at 0x201E = {arrivals[0]['r3']:#x}"
+
+    # 2. r5 = 0xC0 (Program Change = 8 -> factory preset 0x0000AF48..0x0000B047 -> 0x20001AB4..0x20001BB3)
+    emu.clear_trace()
+    emu.write_u8(RAM_UART_PARSER + 0x2C, 8)
+    emu.write_u8(RAM_UART_PARSER + 0x2D, 0)
+    sp_b, sp_a = emu.run_range(
+        0x00001FE1,
+        0x0000207A,
+        regs={
+            UC_ARM_REG_R3: RAM_UART_PARSER,
+            UC_ARM_REG_R4: 0,
+            UC_ARM_REG_R5: 0xC0,
+        },
+    )
+    assert sp_a == sp_b
+    expected_preset = emu.fw_bytes[ROM_FACTORY_PAT : ROM_FACTORY_PAT + 256]
+    copied_preset = bytes(emu.uc.mem_read(RAM_ACTIVE_PAT, 256))
+    assert copied_preset == expected_preset, "Factory preset PC=8 not copied identically to active pattern RAM"
+
+    # 3. r5 = 0xD0 (Channel Aftertouch -> mod_wheel at 0x20001BF5)
+    emu.clear_trace()
+    emu.write_u8(RAM_UART_PARSER + 0x2C, 91)
+    sp_b, sp_a = emu.run_range(
+        0x00001FE1,
+        0x0000207A,
+        regs={
+            UC_ARM_REG_R3: RAM_UART_PARSER,
+            UC_ARM_REG_R4: 0,
+            UC_ARM_REG_R5: 0xD0,
+        },
+    )
+    assert sp_a == sp_b
+    assert emu.read_u8(0x20001BF5) == 91
+    assert emu.read_reworkd_sram()["mod_wheel"] == 91
+
+    return {
+        "pitchBendArrived0x201eR3": hex(arrivals[0]["r3"]),
+        "pc8PresetBytesMatched": len(copied_preset),
+        "aftertouchModWheel": emu.read_u8(0x20001BF5),
+    }
+
+
+def test_emu_05_note_on_off_and_arp_clock(emu: Tmpm330Emulator) -> Dict[str, Any]:
+    # --- A. Unison falls through to 0x3BFE (stock) ---
+    emu.reset_sram()
+    emu.seed_glob_record(flags=0x0061, midi_ch=0)
+    emu.clear_trace()
+    _, sp_b, sp_a = emu.call_fn(0x00003BFA, (0, 60, 100))
+    assert sp_a == sp_b
+    assert 0x00003BFE in emu.executed_addrs, "Unison Note On did not fall through to stock 0x3BFE"
+    assert len(emu.events_named("FUN_00004d10")) == 3
+    assert len(emu.events_named("FUN_00004314")) == 1
+
+    emu.clear_trace()
+    _, sp_b, sp_a = emu.call_fn(0x00003C18, (0, 60))
+    assert sp_a == sp_b
+    assert 0x00003C1C in emu.executed_addrs, "Unison Note Off did not fall through to stock 0x3C1C"
+
+    # --- B. Poly3: 3-note chord + 4th note voice stealing + clean releases ---
+    emu.reset_sram()
+    emu.call_fn(0x00003AE8, (0, 14, 30))  # Poly3
+    emu.clear_trace()
+    for n in (48, 55, 60):
+        _, sp_b, sp_a = emu.call_fn(0x00003BFA, (0, n, 100))
+        assert sp_a == sp_b
+    sram = emu.read_reworkd_sram()
+    assert sram["vco_notes"] == [48, 55, 60], f"Poly3 notes={sram['vco_notes']}"
+    assert len(emu.events_named("FUN_00004d10")) == 3
+    assert len(emu.events_named("FUN_00004314")) == 1  # single trigger
+
+    # 4th note steals non-root voice while preserving lowest root 48
+    _, sp_b, sp_a = emu.call_fn(0x00003BFA, (0, 64, 110))
+    assert sp_a == sp_b
+    sram = emu.read_reworkd_sram()
+    assert 48 in sram["vco_notes"] and 64 in sram["vco_notes"]
+
+    # Release all active notes
+    emu.clear_trace()
+    for n in (48, 55, 60, 64):
+        _, sp_b, sp_a = emu.call_fn(0x00003C18, (0, n))
+        assert sp_a == sp_b
+    sram = emu.read_reworkd_sram()
+    assert sram["vco_notes"] == [REWORKD_NOTE_NONE, REWORKD_NOTE_NONE, REWORKD_NOTE_NONE]
+    assert len(emu.events_named("FUN_000044d8")) >= 3
+
+    # --- C. Multi-3Ch: independent Ch 0, 1, 2 ---
+    emu.reset_sram()
+    emu.call_fn(0x00003AE8, (0, 14, 127))  # Multi-3Ch
+    emu.clear_trace()
+    emu.call_fn(0x00003BFA, (0, 36, 100))
+    emu.call_fn(0x00003BFA, (1, 48, 95))
+    emu.call_fn(0x00003BFA, (2, 60, 90))
+    sram = emu.read_reworkd_sram()
+    assert sram["vco_notes"] == [36, 48, 60]
+    d10_multi = emu.events_named("FUN_00004d10")
+    assert [e["vco_idx"] for e in d10_multi] == [0, 1, 2]
+    e4314_multi = emu.events_named("FUN_00004314")
+    assert [e["vco_mask"] for e in e4314_multi] == [1, 2, 4]
+
+    # --- D. Arpeggiator (CC 80=127) + Clock Tick 0x2D34 (24 PPQN) ---
+    emu.reset_sram()
+    emu.call_fn(0x00003AE8, (0, 14, 0))    # Unison
+    emu.call_fn(0x00003AE8, (0, 80, 127))  # Arp ON
+    emu.call_fn(0x00003AE8, (0, 81, 0))    # Up
+    emu.call_fn(0x00003AE8, (0, 83, 64))   # 1/16 = 6 ticks/step
+    emu.call_fn(0x00003BFA, (0, 48, 100))
+    emu.call_fn(0x00003BFA, (0, 52, 100))
+    emu.call_fn(0x00003BFA, (0, 55, 100))
+    sram_arp = emu.read_reworkd_sram()
+    assert sram_arp["arp_count"] == 3
+    assert sram_arp["arp_sorted"][:3] == [48, 52, 55]
+
+    # Run 18 PPQN ticks through real 0x2D34 hook (bl 0xB814) -> fires steps 52, 55, 48
+    emu.write_u8(RAM_CLOCK_ENGINE + 0x0E, 1)
+    emu.clear_trace()
+    for _ in range(18):
+        sp_b, sp_a = emu.run_range(
+            0x00002D35,
+            0x00002D38,
+            regs={
+                UC_ARM_REG_R4: RAM_CLOCK_ENGINE,
+                UC_ARM_REG_R5: 0,
+                UC_ARM_REG_R6: RAM_CLOCK_ENGINE,
+                UC_ARM_REG_R7: 0,
+                UC_ARM_REG_R8: 1,
+            },
+        )
+        assert sp_a == sp_b
+
+    arp_d10 = emu.events_named("FUN_00004d10")
+    arp_notes_fired = sorted({e["note_q8"] >> 8 for e in arp_d10})
+    assert arp_notes_fired == [48, 52, 55], f"Expected arpeggiated notes [48,52,55], got {arp_notes_fired}"
+    assert len(emu.events_named("FUN_00004314")) >= 3
+
+    return {
+        "unisonFallthrough0x3bfe": True,
+        "poly3VoiceStealNotes": sram["vco_notes"],
+        "multi3chVcoNotes": [36, 48, 60],
+        "arpClockFiredNotes": arp_notes_fired,
+    }
+
+
+def test_emu_06_remaining_hooks(emu: Tmpm330Emulator) -> Dict[str, Any]:
+    emu.reset_sram()
+    emu.seed_glob_record(flags=0x0061, midi_ch=0)
+
+    # Enable Arp + queue 2 notes for Start/Stop tests
+    emu.call_fn(0x00003AE8, (0, 80, 127))
+    emu.call_fn(0x00003BFA, (0, 48, 100))
+    emu.call_fn(0x00003BFA, (0, 55, 100))
+
+    # 1. MIDI Start 0x2248 -> bl 0xB80C
+    emu.clear_trace()
+    sp_b, sp_a = emu.run_range(0x00002249, 0x0000224C)
+    assert sp_a == sp_b, "Start SP mismatch"
+    assert len(emu.events_named("FUN_000032d0")) == 1, "Start did not call FUN_000032d0"
+    start_d10_unison = len(emu.events_named("FUN_00004d10"))
+
+    # 2. MIDI Stop 0x2268 -> bl 0xB810
+    emu.clear_trace()
+    sp_b, sp_a = emu.run_range(0x00002269, 0x0000226C)
+    assert sp_a == sp_b, "Stop SP mismatch"
+    assert len(emu.events_named("FUN_000030e8")) == 1, "Stop did not call FUN_000030e8"
+    assert emu.read_reworkd_sram()["arp_active_note"] == REWORKD_NOTE_NONE, "Stop did not clear arp_active_note"
+
+    # 3. Main Tick 0x2E20 -> bl 0xB818 (deferred Flash commit via CC 118=127)
+    emu.call_fn(0x00003AE8, (0, 118, 127))
+    assert (emu.read_reworkd_sram()["glob_pending"] & 0x01) == 0x01, "CC 118 did not set glob_pending"
+    emu.clear_trace()
+    sp_b, sp_a = emu.run_range(0x00002E21, 0x00002E24)
+    assert sp_a == sp_b, "Main Tick SP mismatch"
+    assert len(emu.events_named("FUN_00004728")) == 1, "Main Tick did not call FUN_00004728"
+    assert len(emu.events_named("FUN_00007534")) == 1, "Main Tick did not call FUN_00007534"
+    assert (emu.read_reworkd_sram()["glob_pending"] & 0x01) == 0x00, "Main Tick did not clear glob_pending"
+
+    # 4. Touch Key 0x1A50 -> bl 0xB834
+    # 4a: ui_mode != 0x00/0x27 -> falls back to FUN_00007d58
+    emu.write_u8(RAM_TOUCH_STATE + 0x0F, 0x05)
+    emu.write_u16(RAM_TOUCH_STATE + 0x14, 0x0000)
+    emu.clear_trace()
+    sp_b, sp_a = emu.run_range(0x00001A51, 0x00001A54, regs={UC_ARM_REG_R0: 0x0003, UC_ARM_REG_R1: 1})
+    assert sp_a == sp_b, "Touch Key fallback SP mismatch"
+    assert len(emu.events_named("FUN_00007d58")) == 1, "Touch Key did not fall back to FUN_00007d58"
+
+    # 4b: ui_mode == 0x00 + Arp ON -> ingests keys 0 & 2 (octave=2 -> notes 45, 47)
+    emu.call_fn(0x00003AE8, (0, 119, 127))  # flush arp
+    emu.write_u8(RAM_TOUCH_STATE + 0x0F, 0x00)
+    emu.write_u16(RAM_TOUCH_STATE + 0x14, 0x0000)
+    emu.write_u8(RAM_SYNTH_STATE + 0x85, 2)
+    emu.clear_trace()
+    sp_b, sp_a = emu.run_range(0x00001A51, 0x00001A54, regs={UC_ARM_REG_R0: 0x0005, UC_ARM_REG_R1: 0})
+    assert sp_a == sp_b, "Touch Key arp SP mismatch"
+    assert len(emu.events_named("FUN_00007d58")) == 0, "Touch Key arp unexpectedly called FUN_00007d58"
+    assert emu.read_reworkd_sram()["arp_sorted"][:2] == [45, 47], "Touch Key arp notes mismatch"
+
+    # 5. Step TX 0x51AA -> bl 0xB828
+    pat = bytearray(256)
+    struct.pack_into("<IH", pat, 0x00, 0x00014553, 0x2FB2)
+    struct.pack_into("<I", pat, 0xFC, 0x00014553)
+    pat[0xD0 + 3] = 99
+    emu.uc.mem_write(RAM_ACTIVE_PAT, bytes(pat))
+    emu.clear_trace()
+    sp_b, sp_a = emu.run_range(
+        0x000051AB,
+        0x000051AE,
+        regs={UC_ARM_REG_R0: 48, UC_ARM_REG_R7: 3},
+    )
+    assert sp_a == sp_b, "Step TX SP mismatch"
+    tx_bytes = [e["byte"] for e in emu.events_named("FUN_00001bcc")]
+    assert tx_bytes == [0x90, 48, 99], f"Step TX MIDI bytes={tx_bytes}"
+
+    # 6. VCO Assign 0x53B8 -> bl 0xB82C & EG Note On 0x53D4 -> bl 0xB830
+    emu.call_fn(0x00003AE8, (0, 14, 90))   # VB_VOICE_CHORD
+    emu.call_fn(0x00003AE8, (0, 15, 0x40)) # Maj7 (4 << 4)
+    emu.clear_trace()
+    sp_b, sp_a = emu.run_range(
+        0x000053B9,
+        0x000053BC,
+        regs={
+            UC_ARM_REG_R0: 0,
+            UC_ARM_REG_R1: 48 << 8,
+            UC_ARM_REG_R2: 3,
+            UC_ARM_REG_R4: 0,
+            UC_ARM_REG_R5: 0,
+            UC_ARM_REG_R6: 1,
+            UC_ARM_REG_R7: 48 << 8,
+        },
+    )
+    assert sp_a == sp_b, "VCO Assign SP mismatch"
+    assert emu.uc.reg_read(UC_ARM_REG_R0) == 1, "VCO Assign r0 != 1"
+    assert emu.read_reworkd_sram()["vco_notes"] == [48, 52, 59], "VCO Assign Maj7 mismatch"
+
+    emu.clear_trace()
+    sp_b, sp_a = emu.run_range(
+        0x000053D5,
+        0x000053D8,
+        regs={UC_ARM_REG_R0: 0x07, UC_ARM_REG_R1: 115},
+    )
+    assert sp_a == sp_b, "EG Note On SP mismatch"
+    e4314 = emu.events_named("FUN_00004314")
+    assert len(e4314) == 1 and e4314[0]["vco_mask"] == 0x07 and e4314[0]["velocity"] == 115, f"EG Note On={e4314}"
+    assert (emu.read_reworkd_sram()["ext_status"] & 0x7F) == 115, "EG Note On ext_status vel mismatch"
+
+    assert start_d10_unison >= 1, (
+        f"Start (0x2248) in default Unison mode with Arp ON called FUN_00004d10 {start_d10_unison} times (expected >= 1)"
+    )
+
+    return {
+        "startStopVerified": True,
+        "deferredFlashCommitServiced": True,
+        "touchArpNotes": [45, 47],
+        "stepTxBytes": tx_bytes,
+        "chordMaj7Notes": [48, 52, 59],
+        "egNoteOnVel": 115,
+    }
+
+
+def test_emu_07_dsp_isr_fast(emu: Tmpm330Emulator) -> Dict[str, Any]:
+    emu.reset_sram()
+    emu.call_fn(0x00003AE8, (0, 14, 0))  # lazy init -> cutoff_cc74 = 0x80 (bypass)
+
+    preserved_regs = {
+        UC_ARM_REG_R1: 0x11112222,
+        UC_ARM_REG_R2: RAM_DSP_STATE,
+        UC_ARM_REG_R3: 0x33334444,
+        UC_ARM_REG_R4: 0x00100000,
+        UC_ARM_REG_R5: 0x55556666,
+        UC_ARM_REG_R6: 0x66667777,
+        UC_ARM_REG_R7: 0x77778888,
+        UC_ARM_REG_R8: 0x88889999,
+        UC_ARM_REG_R9: 0x9999AAAA,
+        UC_ARM_REG_R10: 0xAAAABBBB,
+        UC_ARM_REG_R11: 0xBBBBCCCC,
+    }
+
+    # 1. Bypass (cutoff_cc74 = 0x80)
+    emu.clear_trace()
+    emu.write_u32(RAM_DSP_STATE, 0)
+    sp_b, sp_a = emu.run_range(
+        0x0000A2D9,
+        0x0000A2DC,
+        regs={**preserved_regs, UC_ARM_REG_R0: 0x00400000},
+        sp=0x20001F80,
+    )
+    assert sp_a == sp_b
+    bypass_insns = emu.last_run_insns
+    assert bypass_insns < 150, f"DSP ISR bypass took {bypass_insns} insns (>= 150)"
+    assert emu.read_u32(RAM_DSP_STATE) == 0x00500000
+    for r_id, expected in preserved_regs.items():
+        actual = emu.uc.reg_read(r_id)
+        assert actual == expected, f"Register {r_id} clobbered: {actual:#x} != {expected:#x}"
+
+    # 2. Active cutoff override (CC 74 = 100 -> +(100-64)<<16 = +0x00240000 -> 0x00740000)
+    emu.call_fn(0x00003AE8, (0, 74, 100))
+    emu.clear_trace()
+    emu.write_u32(RAM_DSP_STATE, 0)
+    sp_b, sp_a = emu.run_range(
+        0x0000A2D9,
+        0x0000A2DC,
+        regs={**preserved_regs, UC_ARM_REG_R0: 0x00400000},
+        sp=0x20001F80,
+    )
+    assert sp_a == sp_b
+    active_insns = emu.last_run_insns
+    assert active_insns < 150, f"DSP ISR active took {active_insns} insns (>= 150)"
+    assert emu.read_u32(RAM_DSP_STATE) == 0x00740000
+    for r_id, expected in preserved_regs.items():
+        actual = emu.uc.reg_read(r_id)
+        assert actual == expected, f"Register {r_id} clobbered: {actual:#x} != {expected:#x}"
+
+    return {
+        "bypassPwm": hex(0x00500000),
+        "activePwm": hex(0x00740000),
+        "bypassInsns": bypass_insns,
+        "activeInsns": active_insns,
+        "maxIsrInsns": max(bypass_insns, active_insns),
+        "regsIntact": True,
+    }
+
+
+def test_emu_08_hardware_protection(emu: Tmpm330Emulator) -> Dict[str, Any]:
+    # 1. Verify zero violations across all T-EMU-01..T-EMU-07 runs
+    assert len(emu.flash_write_attempts) == 0, f"Unexpected Flash writes: {emu.flash_write_attempts}"
+    assert len(emu.sram_overlay_writes) == 0, f"Unexpected SRAM overlay writes: {emu.sram_overlay_writes}"
+    assert emu.min_sp > SP_MIN_SAFE_GUARD, f"Stack breached guard: min_sp={emu.min_sp:#x} <= {SP_MIN_SAFE_GUARD:#x}"
+    free_stack_bytes = emu.min_sp - SP_MIN_SAFE_GUARD + 896  # SP_MIN_SAFE_GUARD is 896 B below 0x20002000
+    stack_used_max = SP_INIT - emu.min_sp
+
+    # 2. Negative probe on isolated emulator: prove Flash write guard actively traps PSoC writes
+    probe = Tmpm330Emulator(emu.fw_bytes)
+    probe.uc.mem_map(0x00030000, 0x1000, UC_PROT_READ | UC_PROT_EXEC)
+    # Thumb: str r0, [r1, #0] (0x6008)
+    probe.uc.mem_write(0x00030000, b"\x08\x60\x00\xbf")
+    probe.uc.reg_write(UC_ARM_REG_R0, 0xDEADBEEF)
+    probe.uc.reg_write(UC_ARM_REG_R1, 0x0000E000)
+    trapped = False
+    try:
+        probe.uc.emu_start(0x00030001, 0x00030004, count=10)
+    except UcError as exc:
+        if exc.errno == UC_ERR_WRITE_PROT:
+            trapped = True
+    assert trapped and len(probe.flash_write_attempts) == 1, "PSoC Flash write guard failed to trap"
+
+    return {
+        "flashWrites": len(emu.flash_write_attempts),
+        "sramOverlayWrites": len(emu.sram_overlay_writes),
+        "minSp": hex(emu.min_sp),
+        "stackUsedMaxBytes": stack_used_max,
+        "stackRemainingAboveGuardBytes": emu.min_sp - SP_MIN_SAFE_GUARD,
+        "psocWriteTrapVerified": trapped,
+        "freeStackHeadroomBytes": SP_INIT - stack_used_max - 0x20001C00,
+    }
+
+
+def run_all(bin_path: Path = DEFAULT_FW_BIN_PATH) -> Dict[str, Any]:
+    if not bin_path.exists():
+        raise FileNotFoundError(f"Firmware binary not found: {bin_path}")
+
+    fw_bytes = bin_path.read_bytes()
+    emu = Tmpm330Emulator(fw_bytes)
+
+    scenarios = [
+        ("T-EMU-01", "Reset & WDT Disable", test_emu_01_reset_wdt),
+        ("T-EMU-02", "Global Menu 0x0868 & 0x08BA", test_emu_02_global_menu),
+        ("T-EMU-03", "MIDI CC Dispatch 0x3AE8 -> 0x3BB6 -> 0x3BC8", test_emu_03_midi_cc_dispatch),
+        ("T-EMU-04", "MIDI RX Ext 0x1FE0 (0xE0/0xC0/0xD0 -> 0x207A)", test_emu_04_midi_rx_ext),
+        ("T-EMU-05", "MIDI Note On/Off 0x3BFA/0x3C18 & Arp Clock 0x2D34", test_emu_05_note_on_off_and_arp_clock),
+        ("T-EMU-06", "Start/Stop/Tick/Touch/StepTX/VCO/EG Hooks", test_emu_06_remaining_hooks),
+        ("T-EMU-07", "DSP ISR Fast 0xA2D8 -> 0xB838", test_emu_07_dsp_isr_fast),
+        ("T-EMU-08", "Hardware Flash/SRAM/Stack Protection", test_emu_08_hardware_protection),
+    ]
+
+    results: List[Dict[str, Any]] = []
+    passed = 0
+    for sid, title, fn in scenarios:
+        try:
+            metrics = fn(emu)
+            results.append({"id": sid, "title": title, "status": "PASS", "metrics": metrics})
+            passed += 1
+        except Exception as exc:
+            results.append({"id": sid, "title": title, "status": "FAIL", "error": f"{type(exc).__name__}: {exc}"})
+
+    max_isr_insns = results[6].get("metrics", {}).get("maxIsrInsns", -1)
+    return {
+        "ok": passed == len(scenarios),
+        "passed": passed,
+        "total": len(scenarios),
+        "firmwarePath": str(bin_path),
+        "firmwareBytes": len(fw_bytes),
+        "minSp": hex(emu.min_sp),
+        "maxIsrInsns": max_isr_insns,
+        "flashWrites": len(emu.flash_write_attempts),
+        "sramOverlayWrites": len(emu.sram_overlay_writes),
+        "scenarios": results,
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="ARM Cortex-M3 Unicorn binary emulator QA suite")
+    parser.add_argument(
+        "--bin",
+        type=Path,
+        default=DEFAULT_FW_BIN_PATH,
+        help="Path to patched 64 KB firmware binary (default: build/volca_bass_reworkd.bin)",
+    )
+    parser.add_argument("--json", action="store_true", help="Emit JSON report")
+    args = parser.parse_args()
+
+    report = run_all(args.bin.resolve())
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        for sc in report["scenarios"]:
+            print(f"[{sc['status']}] {sc['id']}: {sc['title']}")
+        print(
+            f"SUMMARY: {report['passed']}/{report['total']} PASS | "
+            f"min_sp={report['minSp']} | max_isr_insns={report['maxIsrInsns']} | "
+            f"flash_writes={report['flashWrites']} | overlay_writes={report['sramOverlayWrites']}"
+        )
+    return 0 if report["ok"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

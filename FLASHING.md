@@ -1,0 +1,107 @@
+# Flashing, Verification & Downgrade Runbook (`REWORKD v3.00`)
+
+> [!CAUTION]
+> **EXPERIMENTAL / `UNTESTED LIVE` — FLASH AT YOUR OWN RISK.**
+>
+> `REWORKD v3.00` has **NOT** been tested on a physical Korg Volca Bass unit. Ensure you understand the risks in [`DISCLAIMER.md`](./DISCLAIMER.md) before proceeding.
+>
+> **NEVER play `volca_bass_reworkd.wav` or `volcabass_sys_0102.wav` through speakers, studio monitors, or headphones!** The FSK update audio uses high-amplitude pulses that can destroy transducers or injure your hearing. Connect your audio interface/line-out directly to the Volca Bass **`SYNC IN`** jack before starting playback.
+
+---
+
+## 1. Prerequisites & BYO-ROM (`v1.02`)
+
+Because `vbassreworkd` does not redistribute proprietary Korg binaries:
+1. Download the official **Korg Volca Bass System Update `v1.02`** from Korg Support (`volcabass_sys_0102.wav` or decoded `.bin`).
+2. Install **Node.js `>= 20.0.0`** and **Zig `0.17.1+`**.
+3. *(For `.wav` encoding/decoding)* Obtain `volca_fw_encode` and `volca_fw_decode` (standard Volca FSK audio firmware encoder/decoder utilities) and place them on your `PATH` or in a `--tools-dir` folder.
+
+---
+
+## 2. Building `volca_bass_reworkd.bin` and `.wav`
+
+Run the build script from the repository root:
+
+```bash
+# Option A: Build from a decoded official v1.02 .bin
+node scripts/build-reworkd.mjs --input path/to/volcabass_sys_0102.bin --tools-dir path/to/tools
+
+# Option B: Build directly from the official Korg v1.02 .wav
+node scripts/build-reworkd.mjs --input path/to/volcabass_sys_0102.wav --tools-dir path/to/tools
+```
+
+### What `build-reworkd.mjs` Verifies Automatically
+Before writing outputs to `build/`, the build pipeline enforces:
+- Valid Korg `KORG` header and device ID (`0xFF002FB2`) on the `65,536 B` baseline `v1.02` image
+- Code cave usage strictly within `0xB800..0xDFFF` (`<= 10,240 B`)
+- Exact `76 B` SRAM overlay at `0x20001BB4..0x20001BFF`
+- Bit-exact SHA-256 preservation of the Cypress `PSoC 1` sub-MCU region (`0xE000..0xFFFF`)
+- `0x3800..0x3801` patched to `0x00 0xBF` (`nop`) to guarantee downgrade capability
+- Bit-exact SHA-256 round-trip match (`roundTripMatch: true`) when `volca_fw_encode` and `volca_fw_decode` are present
+
+Check `build/reworkd-build-receipt.json` after building to inspect your exact generated SHA-256 hashes.
+
+---
+
+## 3. Flashing `REWORKD v3.00` via `SYNC IN` (`FUNC + PLAY`)
+
+### Step 1: Hardware & Audio Playback Hygiene
+- **Stable Power:** Use an official Korg **KA-350** 9V DC adapter (recommended) or **6 fresh alkaline / freshly charged NiMH AA batteries**. The Volca Bass bootloader refuses update mode on low battery.
+- **Audio Cable:** Use a good-quality `3.5 mm` stereo TRS cable.
+- **OS & Player Settings:**
+  1. Disable **all** EQ, bass boost, volume normalization, crossfade, limiters, and spatial audio (Dolby / Windows Sonic / Spatial Sound).
+  2. Close browsers, chat apps, and email clients, and enable **Do Not Disturb** / mute OS notification sounds so no chime corrupts the FSK stream.
+  3. Set output volume to **`75% – 85%`** (high enough for reliable `SYNC IN` comparator detection, below `100%` to avoid DAC/headphone-amp clipping).
+
+### Step 2: Enter Bootloader Update Mode
+1. Ensure the Volca Bass is **powered OFF**.
+2. Connect your audio output (`line out` / `headphone out`) to the Volca Bass **`SYNC IN`** jack (the left jack of `SYNC IN - OUT`).
+3. Hold **`FUNC` + `PLAY`** simultaneously while powering the unit **ON**.
+4. Release the buttons once the 7-segment display reads **`"UPdt"`**.
+
+### Step 3: Transmit the FSK Audio (~3 Minutes)
+1. Play `build/volca_bass_reworkd.wav` from **`0:00`** without touching the computer or synth.
+2. As the bootloader erases and programs `256` pages of `256 B` (`64 KB`), **`STEP LEDs 1..16`** blink and light up progressively (one LED per 16 pages).
+3. When all **64 CRC-16** blocks (`0x8408` polynomial) pass verification, the display shows **`"End"`**.
+4. Power **OFF** the Volca Bass and unplug the `SYNC IN` cable.
+
+### Step 4: Verify Installed Version (`REC + Power`)
+1. Hold **`REC`** while powering **ON**.
+2. Confirm the 7-segment display alternates **`3.00`** (MCU firmware version at `0x01FC..0x01FD`) and **`P0.08`** (intact stock `PSoC 1` touch firmware).
+3. Power off and turn on normally. You can now open `FUNC + Power` to configure Global Steps `9..16` (`ArPo..CCt0`) and press `REC` to save.
+
+---
+
+## 4. Guaranteed Downgrade Back to Stock `v1.02`
+
+In stock Korg `v1.02`, bytes `0x3800..0x3801` contain `0xE5 0xD9` (`bls 0x37ce`), which blocks any FSK update whose version is `<=` the currently installed version. `REWORKD v3.00` patches `0x3800..0x3801` to `0x00 0xBF` (`nop`), keeping the return path to stock `v1.02` open via `SYNC IN` without needing an external SWD/JTAG programmer.
+
+```mermaid
+flowchart LR
+    RW["Volca Bass on REWORKD v3.00 (0x3800 = 0x00 0xBF NOP)"] -->|"FUNC + PLAY + Power -> UPdt"| UPD["FSK Updater (Version <= 0x0300 guard bypassed)"]
+    WAV102["Official Korg volcabass_sys_0102.wav"] -->|"Audio to SYNC IN (~3 min)"| UPD
+    UPD -->|"64 CRC-16 OK -> Display End"| V102["Volca Bass Stock v1.02 (REC + Power -> 1.02 / P0.08)"]
+```
+
+### Downgrade Steps
+1. Prepare the same clean audio playback setup (no EQ, no notifications, `75% – 85%` volume).
+2. Power OFF the Volca Bass and connect the `3.5 mm` cable to **`SYNC IN`**.
+3. Power ON while holding **`FUNC` + `PLAY`** until the display shows **`"UPdt"`**.
+4. Play your official `volcabass_sys_0102.wav` from `0:00` until **`STEP LEDs 1..16`** complete and **`"End"`** appears.
+5. Power OFF, unplug `SYNC IN`, and verify with **`REC` + Power** that it alternates **`1.02`** and **`P0.08`**.
+
+> [!IMPORTANT]
+> After restoring stock `v1.02`, the `0x3800` anti-downgrade check returns to stock behavior—meaning you can still re-flash `REWORKD v3.00` anytime because `3.00 > 1.02`.
+
+---
+
+## 5. FSK / CRC-16 Troubleshooting
+
+If the bootloader detects a header, framing, or CRC-16 mismatch, **knob/step LEDs blink in an error loop** and Flash is not finalized.
+
+| Symptom | Likely Cause | Fix |
+| :--- | :--- | :--- |
+| **Will not enter `"UPdt"` on `FUNC + PLAY + Power`** | Low batteries or buttons released too early | Use KA-350 AC adapter or fresh batteries; hold `FUNC + PLAY` before flipping power ON. |
+| **LEDs blink error immediately on playback** | Volume too low, clipping at `100%`, or plugged into `SYNC OUT` | Verify cable is in **`SYNC IN`**; set output volume to `75% – 85%`; swap TRS cable. |
+| **Fails partway through `STEP LEDs 1..16` (CRC-16 error)** | OS notification sound, power saving/sleep, EQ, or spatial audio active | Disable all audio DSP/enhancements, prevent sleep, close background apps, retry from `0:00`. |
+| **Want to verify `.wav` integrity before flashing** | Possible file corruption | Re-run `volca_fw_decode` on `build/volca_bass_reworkd.wav` and compare its SHA-256 against `build/volca_bass_reworkd.bin`. |

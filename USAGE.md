@@ -1,0 +1,173 @@
+# `REWORKD v3.00` User Guide
+
+> [!CAUTION]
+> **`REWORKD v3.00` is currently `UNTESTED LIVE` on physical Korg Volca Bass hardware.** Read [`DISCLAIMER.md`](./DISCLAIMER.md) before flashing.
+
+`REWORKD v3.00` expands the Korg Volca Bass while keeping its front-panel workflow and stock behavior intact by default. Every new feature starts disabled (`0`) in the extended Global Menu until enabled via `FUNC + Power` or MIDI CC.
+
+---
+
+## 1. Power-On Combinations & Global Menu (`FUNC + Power`, Steps `1..16`)
+
+### 1.1 Power-On Key Combos
+
+| Power-On Combo | Function | 7-Segment Display |
+| :--- | :--- | :--- |
+| **`REC` + Power** | Firmware version check | Alternates MCU version (`3.00` on `REWORKD`) and `PSoC 1` touch MCU (`P0.08`) |
+| **`FUNC` + Power** | Extended Global Menu (`Steps 1..16`) | `"GLob"` + parameter code; press **`REC`** to save to Flash, **`PLAY`** to discard |
+| **`MEMORY` + Power** | Set base MIDI channel (`1..16`) | `"Ch01"` .. `"Ch16"` |
+| **`FUNC + MEMORY` + Power** | Factory Reset | Restores factory patterns and settings |
+| **`FUNC + PLAY` + Power** | FSK Audio Updater mode | `"UPdt"` (listens for firmware `.wav` on `SYNC IN`) |
+
+### 1.2 Global Menu Steps `1..8` (Stock Preserved — `GLOB.flags` bits `0..7`)
+
+| Step | Bit | `0` / `1` Display | Parameter | Factory Default |
+| :---: | :---: | :--- | :--- | :--- |
+| **1** | `b0` (`0x0001`) | `APoF` / `APon` | Auto Power Off (`Off` / `On`) | `1` (`APon`) |
+| **2** | `b1` (`0x0002`) | `btAL` / `btnH` | Battery Type (`Alkaline` / `NiMH`) | `0` (`btAL`) |
+| **3** | `b2` (`0x0004`) | `SoHI` / `SoLo` | `SYNC OUT` Polarity (`Rise` / `Fall`) | `0` (`SoHI`) |
+| **4** | `b3` (`0x0008`) | `SIHI` / `SILo` | `SYNC IN` Polarity (`Rise` / `Fall`) | `0` (`SIHI`) |
+| **5** | `b4` (`0x0010`) | `TPnr` / `TPFL` | Tempo Range (`Normal` / `Full`) | `0` (`TPnr`) |
+| **6** | `b5` (`0x0020`) | `CLIn` / `CLAt` | Clock Source (`Internal` / `Auto`) | `1` (`CLAt`) |
+| **7** | `b6` (`0x0040`) | `StoF` / `Ston` | MIDI RX Short Messages (`Off` / `On`) | `1` (`Ston`) |
+| **8** | `b7` (`0x0080`) | `StP2` / `StP1` | Sync Unit (`2-step` / `1-step`, `v1.02`) | `0` (`StP2`) |
+
+### 1.3 Global Menu Steps `9..16` (`REWORKD` — `GLOB.flags` bits `8..15`)
+
+Touch any of Steps **`9..16`** in `FUNC + Power` to toggle its LED and view its exact 7-segment code:
+
+| Step | Bit / Mask | `0` (Off) | `1` (On) | Startup Behavior |
+| :---: | :---: | :---: | :---: | :--- |
+| **9** | `b8` (`0x0100`) | `ArPo` | `ArP1` | Arpeggiator enabled at boot (`0`=Off, `1`=On) |
+| **10** | `b9` (`0x0200`) | `Ltc0` | `Ltc1` | Arpeggiator Latch at boot (`0`=Momentary, `1`=Latch) |
+| **11** | `b10` (`0x0400`) | `AtX0` | `AtX1` | Arp MIDI TX Echo (`0`=Internal synth only, `1`=Send arpeggiated notes to MIDI OUT) |
+| **12** | `b11` (`0x0800`) | `PLy0` | `PLy1` | Boot Voice Mode (`0`=Stock Unison, `1`=Poly3 Paraphonic) |
+| **13** | `b12` (`0x1000`) | `dEn0` | `dEn1` | Envelope Topology (`0`=Shared Stock EG, `1`=Split Dual ADSR VCF/VCA) |
+| **14** | `b13` (`0x2000`) | `VLo0` | `VLo1` | Dynamic Velocity Response (`0`=Fixed/Off, `1`=Dynamic Velocity + VCF Accent) |
+| **15** | `b14` (`0x4000`) | `drF0` | `drF1` | Analog VCO Drift via LFSR (`0`=Off, `1`=Subtle drift enabled at depth `32`) |
+| **16** | `b15` (`0x8000`) | `CCt0` | `CCt1` | MIDI TX Knob/CC Echo (`0`=Off, `1`=Echo panel parameter changes to MIDI OUT) |
+
+> [!TIP]
+> Press **`REC`** before powering off to save changes from Steps `1..16` into User Flash. Press **`PLAY`** to exit without saving.
+
+---
+
+## 2. The 7 Voice Modes (`CC 14`) & Chord Types (`CC 15`)
+
+The Volca Bass has three real analog VCOs (`VCO1`, `VCO2`, `VCO3`) summed into a shared analog VCF and VCA. Select how incoming notes map to the three VCOs with **`CC 14`**:
+
+| Mode | ID | `CC 14` Range | VCO1 / VCO2 / VCO3 Assignment | MIDI Channel(s) |
+| :--- | :---: | :---: | :--- | :--- |
+| **`Unison`** | `0` | `0..21` | Stock behavior: all 3 VCOs play the same note with 16-note LIFO last-note priority. | Base `Ch N` |
+| **`Poly3`** | `1` | `22..42` | 3-voice paraphonic round-robin allocation. On a 4th simultaneous note, Smart Voice Stealing preserves the lowest held root note. | Base `Ch N` |
+| **`Octave`** | `2` | `43..63` | `VCO1 = root`, `VCO2 = root + 12` (`+1` oct), `VCO3 = root - 12` (`-1` oct, clamped `0..127`). | Base `Ch N` |
+| **`Fifth`** | `3` | `64..85` | `VCO1 = root`, `VCO2 = root + 7` (perfect fifth), `VCO3 = root + 12` (`+1` oct). | Base `Ch N` |
+| **`Chord`** | `4` | `86..106` | Plays a 3-note chord selected by **`CC 15`** across `VCO1..VCO3`. | Base `Ch N` |
+| **`VcoCycle`** | `5` | `107..117` | Rotates each Note-On sequentially across `VCO1 -> VCO2 -> VCO3` for per-oscillator timbral variation. | Base `Ch N` |
+| **`Multi-3Ch`** | `6` | `118..127` | **3-channel multitimbral:** `Ch N -> VCO1`, `Ch N+1 -> VCO2`, `Ch N+2 -> VCO3` (modulo-16 wrap: if `N = 15`, uses `15, 16, 1`). | `Ch N`, `N+1`, `N+2` |
+
+### 2.1 Chord Types (`CC 15` in `Chord` Mode)
+
+| `CC 15` Value | Index | Chord Type | Semitone Offsets `[VCO1, VCO2, VCO3]` |
+| :---: | :---: | :--- | :--- |
+| `0..15` | `0` | **Maj** | `0, +4, +7` |
+| `16..31` | `1` | **Min** | `0, +3, +7` |
+| `32..47` | `2` | **Sus2** | `0, +2, +7` |
+| `48..63` | `3` | **Sus4** | `0, +5, +7` |
+| `64..79` | `4` | **Maj7** (no 5th) | `0, +4, +11` |
+| `80..95` | `5` | **Min7** (no 5th) | `0, +3, +10` |
+| `96..111` | `6` | **Dom7** (no 5th) | `0, +4, +10` |
+| `112..127` | `7` | **Dim** | `0, +3, +6` |
+
+### 2.2 Single-Trigger vs Multi-Trigger EG
+
+In paraphonic modes (`Poly3`, `VcoCycle`, `Chord`, `Multi-3Ch`):
+- **Single-Trigger (default):** The EG fires when transitioning from 0 active voices to 1 (`prev_active == 0`). Legato notes added on free VCOs update pitch without re-triggering the envelope attack.
+- **Multi-Trigger:** When multi-trigger is active (`voice_cursor` bit 5), every Note-On on any VCO or `Multi-3Ch` channel re-triggers the EG on the active VCO mask with incoming velocity.
+
+> [!NOTE]
+> In `Multi-3Ch`, `CC 123..127` (`All Notes Off` / Channel Mode messages) sent to any of `Ch N`, `Ch N+1`, or `Ch N+2` release all VCOs and flush the arpeggiator. Synthesis CCs (`CC 14..31`, `CC 70..87`, etc.) are always received on Base `Ch N`.
+
+---
+
+## 3. Built-in Clock-Synced Arpeggiator (`CC 80..87`, `CC 119`)
+
+The arpeggiator queues up to `16` notes and runs locked to `24 PPQN` (internal clock, `SYNC IN`, or `MIDI Clock 0xF8`).
+
+| CC # | Parameter | Values | Behavior |
+| :---: | :--- | :--- | :--- |
+| **`80`** | **Arp Enable** | `0..63`: Off · `64..127`: On | Disabling immediately sends Note-Off for the active step and clears the queue. |
+| **`81`** | **Arp Mode** | `0..25`: `Up` · `26..51`: `Down` · `52..76`: `Up-Down` · `77..101`: `Order` · `102..127`: `Random` | `Up/Down/Up-Down` use ascending pitch order; `Order` follows arrival order; `Random` uses the 16-bit LFSR (`0xB400`). |
+| **`82`** | **Octaves** | `0..31`: `1` · `32..63`: `2` · `64..95`: `3` · `96..127`: `4` | Transposes successive cycles by `+12 * oct` semitones (clamped `0..127`). |
+| **`83`** | **Division** | `0..21`: `1/4` (`24` ticks) · `22..42`: `1/8` (`12`) · `43..63`: `1/8T` (`8`) · `64..84`: `1/16` (`6`) · `85..106`: `1/16T` (`4`) · `107..127`: `1/32` (`3`) | Step length in `24 PPQN` clock ticks. |
+| **`84`** | **Latch / Hold** | `0..63`: Off · `64..127`: On | Holds notes after key release; playing a new note when all keys were released (`held == 0`) replaces the latched chord. |
+| **`85`** | **Gate Length** | `0..127` -> `5%..100%` | Gate duration percentage per step (`5 + (val * 95) / 127`). |
+| **`86`** | **Arp Swing** | `0..127` -> `50%..75%` | Shares `seq_swing` with `CC 23`; shifts odd steps while keeping two-step duration constant. |
+| **`87`** | **MIDI TX Echo** | `0..63`: Local · `64..127`: MIDI OUT Echo | Emits arpeggiated `Note-On` (`0x90 | ch`) and `Note-Off` (`0x80 | ch`) on MIDI TX when enabled. |
+| **`119`** | **Flush / Panic** | `127`: Flush | Clears arp queues, releases Latch, and triggers `All Notes Off`. |
+
+### Touch 16-Key & MIDI IN Integration
+- **16-Key Touch Strip:** When the arpeggiator is enabled (`CC 80 >= 64` or Step 9 `ArP1`), pressing touch keys `1..16` in Play/Note mode feeds notes (`21 + oct * 12 + key`, velocity `127`) directly into the arpeggiator queue.
+- **MIDI IN + Start/Stop:** External MIDI Note-On/Off on Base `Ch N` merges into the same `16`-note buffer. `MIDI Start (0xFA)` resets `arp_step_idx = 0` and fires Step 0 immediately; `MIDI Stop (0xFC)` releases the active gate and enters `LATCHED` (if Latch is On) or `IDLE`.
+
+---
+
+## 4. Extended Synthesis: Dual ADSR, Cutoff, Velocity Accent, LFO 2.0 & Per-VCO
+
+### 4.1 Dual ADSR (`CC 70`, `CC 46`, `CC 72..79`)
+
+Set **`CC 70 = 64..127`** (or Global Step 13 `dEn1`) to split VCF and VCA envelopes:
+- **VCF Envelope:** `CC 46` (Attack, default `0`), `CC 76` (Decay, `48`), `CC 77` (Sustain, `64`), `CC 78` (Release, `32`).
+- **VCA Envelope:** `CC 73` (Attack, `0`), `CC 75` (Decay, `48`), `CC 79` (Sustain, `127`), `CC 72` (Release, `32`).
+
+### 4.2 Filter Cutoff (`CC 74`), Resonance Trim (`CC 71`) & Velocity Accent (`CC 24..26`)
+- **`CC 74` (Cutoff):** Boots at `0x80` (*pot-follow bypass*), letting the physical `CUTOFF` knob control the filter normally. Once any `CC 74` (`0..127`) is received, MIDI cutoff offsets the `TMRB8` PWM register centered at `64` (`(val - 64) << 16`, clamped `[0x00010000 .. 0x00F8FFFF]`).
+- **`CC 71` (Resonance / Accent Trim):** Scales accent resonance weight (`0..127`, default `64`).
+- **Velocity -> VCF Accent (`CC 24..26`):** Requires Global Step 14 `VLo1` (`0x2000`).
+  - `CC 24`: Accent threshold (`0..126` quantized in 15 steps; `127` disables accent; default `100`).
+  - `CC 25`: Velocity -> Cutoff depth (`0` = off, `1..127` = levels `1..3`).
+  - `CC 26`: Velocity -> VCA Amp depth (`0` = off, `1..127` = levels `1..3`).
+
+### 4.3 LFO 2.0 (`CC 27..30`, `CC 1` / Aftertouch `0xD0`)
+- **`CC 27` Waveform:** `0..25` Triangle · `26..51` Saw Down · `52..76` Saw Up · `77..101` Square · `102..127` Sample & Hold (LFSR).
+- **`CC 28` Clock Sync:** `0..20` Free-run · `21..42` `1/4` · `43..63` `1/8` · `64..84` `1/8T` · `85..106` `1/16` · `107..127` `1/32`.
+- **`CC 29` Cutoff Depth (`0..127`)** and **`CC 30` VCA Amp Depth (`0..127`)**.
+- **`CC 1` Mod Wheel (or Channel Aftertouch `0xD0`):** When `> 0`, scales `CC 29` multiplicatively (`(lfo_cutoff_depth * mod_wheel) >> 7`).
+
+### 4.4 Per-VCO Controls & Analog Drift
+- **Waveform Override (`CC 17` VCO1, `CC 18` VCO2, `CC 19` VCO3):** `0..63` Saw · `64..127` Square.
+- **VCO Mute (`CC 20` VCO1, `CC 21` VCO2, `CC 22` VCO3):** `0..63` Unmuted · `64..127` Muted (silences VCO EG immediately).
+- **Octave Shift (`CC 102` VCO1, `CC 103` VCO2, `CC 104` VCO3):** `0..42` `-1 Oct` · `43..84` `0 Oct` · `85..127` `+1 Oct`.
+- **Analog Drift (`CC 16`):** `0` = off; `1..127` applies per-VCO random micro-detuning up to **`±15 cents`** on every note trigger using the 16-bit Galois LFSR.
+
+### 4.5 Sequencer Step Velocity, Active Step & Program Change
+- **Step Velocity (`CC 31`, `CC 105`, `CC 106`):** `CC 31` (`1..127`) sets default step velocity; send `CC 105` (`0..15`) to select a step and `CC 106` (`1..127`) to write its velocity.
+- **Remote Active Step (`CC 107..109`):** `CC 107` (bits `0..6` -> Steps `1..7`), `CC 108` (bits `0..6` -> Steps `8..14`), `CC 109` (bits `0..1` -> Steps `15..16`).
+- **Deferred Flash Save (`CC 118`):** Send `CC 118 = 127` to queue a safe main-loop Flash save (never executed inside an ISR).
+- **Program Change (`0xC0`):** `0..7` loads RAM User Pattern `1..8`; `8..15` loads Factory Preset `1..8`; `16..127` is a safe no-op.
+
+---
+
+## 5. Three Quick Practical Recipes
+
+### Recipe 1: `Multi-3Ch` Three-Track Analog Bassline
+1. Set your Volca Bass base MIDI channel to `1` (`MEMORY + Power` -> `Ch01`).
+2. Send **`CC 14 = 127`** (`Multi-3Ch`) on `Ch 1`.
+3. Optionally differentiate the three oscillators via MIDI on `Ch 1`:
+   - `CC 17 = 0` (`VCO1` Saw), `CC 102 = 0` (`VCO1 -1 Oct` sub-bass)
+   - `CC 18 = 127` (`VCO2` Square), `CC 103 = 64` (`VCO2 0 Oct` mid riff)
+   - `CC 19 = 0` (`VCO3` Saw), `CC 104 = 127` (`VCO3 +1 Oct` acid top line)
+4. Route 3 DAW/hardware sequencer tracks to **MIDI Ch 1**, **Ch 2**, and **Ch 3**—each plays its assigned VCO independently through the shared analog filter.
+
+### Recipe 2: `Poly3` Paraphonic Chords with Dual ADSR & Analog Drift
+1. Enable Steps `12` (`PLy1`), `13` (`dEn1`), and `15` (`drF1`) in `FUNC + Power` (and press `REC`), or send on `Ch 1`:
+   - `CC 14 = 30` (`Poly3`)
+   - `CC 70 = 127` (Split Dual ADSR)
+   - `CC 16 = 48` (Analog VCO Drift)
+2. Shape a plucky filter over a sustained amp: `CC 46 = 0`, `CC 76 = 55`, `CC 77 = 25`, `CC 78 = 40` (VCF) and `CC 73 = 5`, `CC 79 = 115`, `CC 72 = 75` (VCA).
+3. Play 3-note chords on your MIDI controller—Smart Voice Stealing keeps your lowest bass root intact if you add a 4th note.
+
+### Recipe 3: Clock-Synced Latching Arpeggiator from the 16-Key Touch Keyboard
+1. Turn on the arpeggiator and latch via **`CC 80 = 127`** and **`CC 84 = 127`** (or Global Steps `9 = ArP1`, `10 = Ltc1`).
+2. Pick **`CC 81 = 60`** (`Up-Down`), **`CC 82 = 40`** (`2 Octaves`), **`CC 83 = 70`** (`1/16` at `24 PPQN`), **`CC 85 = 50`** (~`42%` Gate), and **`CC 86 = 45`** (subtle swing).
+3. Press **`PLAY`** (or send `MIDI Clock 0xF8` + `Start 0xFA`) and tap notes on the 16-key touch panel—lift your fingers and the latched pattern locks to clock. Send `CC 119 = 127` anytime to flush.

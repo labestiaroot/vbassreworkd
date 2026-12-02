@@ -1,0 +1,11 @@
+*.bin
+*.wav
+*.elf
+*.a
+*.fw
+build/
+dist/
+input/
+node_modules/
+__pycache__/
+.DS_Store

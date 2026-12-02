@@ -1,0 +1,125 @@
+#ifndef REWORKD_HOOKS_H
+#define REWORKD_HOOKS_H
+
+#include <stdint.h>
+#include "reworkd_sram.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* ------------------------------------------------------------------------- */
+/* Verified v1.02 Hook Sites & Stock RAM Anchors                              */
+/* ------------------------------------------------------------------------- */
+
+#define REWORKD_HOOK_GLOB_MENU_ADDR    0x000007C8u
+#define REWORKD_HOOK_MIDI_RX_ADDR      0x00001DF8u
+#define REWORKD_HOOK_CLOCK_TICK_ADDR   0x00002A90u
+#define REWORKD_HOOK_DOWNGRADE_ADDR    0x00003800u
+#define REWORKD_HOOK_CC_DISPATCH_ADDR  0x00003AE8u
+#define REWORKD_HOOK_MIDI_NOTE_ADDR    0x00003BFAu
+#define REWORKD_HOOK_STEP_PLAY_ADDR    0x00004F18u
+#define REWORKD_HOOK_STEP_TX_ADDR      0x00005196u
+#define REWORKD_HOOK_VOICE_DISP_ADDR   0x00005374u
+#define REWORKD_HOOK_TOUCH_KEY_ADDR    0x00007D58u
+#define REWORKD_HOOK_DSP_ISR_ADDR      0x0000A0EAu
+
+#define REWORKD_RAM_UART_PARSER_ADDR   0x20000410u
+#define REWORKD_RAM_CLOCK_ENGINE_ADDR  0x20000450u
+#define REWORKD_RAM_MIDI_TX_EN_ADDR    0x20000790u
+#define REWORKD_RAM_SYNTH_STATE_ADDR   0x200008BCu
+#define REWORKD_RAM_GLOB_CACHE_ADDR    0x20000F54u
+#define REWORKD_RAM_TOUCH_STATE_ADDR   0x20000F70u
+#define REWORKD_RAM_DSP_STATE_ADDR     0x20001000u
+#define REWORKD_RAM_PATTERN_BANK_ADDR  0x200012B4u
+#define REWORKD_RAM_ACTIVE_PAT_ADDR    0x20001AB4u
+#define REWORKD_ROM_FACTORY_PAT_ADDR   0x0000AF48u
+
+#define REWORKD_PATTERN_SIZE_BYTES     256u
+#define REWORKD_PATTERN_VEL_OFFSET     0xD0u
+
+/* ------------------------------------------------------------------------- */
+/* Platform Bridge (TMPM330 Stock Calls vs Host Deterministic Sim)           */
+/* ------------------------------------------------------------------------- */
+
+void     reworkd_plat_midi_tx_byte(uint8_t byte);
+void     reworkd_plat_midi_tx_note_on(uint8_t ch, uint8_t note, uint8_t vel);
+void     reworkd_plat_midi_tx_note_off(uint8_t ch, uint8_t note);
+uint8_t  reworkd_plat_get_base_channel(void);
+uint8_t  reworkd_plat_get_touch_octave(void);
+uint16_t reworkd_plat_glob_read_flags(void);
+void     reworkd_plat_glob_write_flags(uint16_t flags);
+void     reworkd_plat_flash_commit_all(void);
+void     reworkd_plat_display_7seg4(const char *str4);
+void     reworkd_plat_reset_apo(void);
+void     reworkd_plat_all_notes_off(void);
+void     reworkd_plat_set_vco_waves(uint8_t wave_mask_3b);
+void     reworkd_plat_trigger_vco_note_q8(uint8_t vco_idx, uint16_t note_q8, uint8_t mode_flags);
+void     reworkd_plat_eg_note_on(uint8_t vco_mask, uint8_t velocity);
+void     reworkd_plat_eg_note_off(uint8_t vco_mask);
+void     reworkd_plat_load_pattern(uint8_t program_idx_0_15);
+void     reworkd_plat_set_active_step_mask(uint16_t group_clear_mask, uint16_t group_set_bits);
+void     reworkd_plat_write_step_vel(uint8_t step_idx, uint8_t vel);
+uint8_t  reworkd_plat_read_step_vel(uint8_t step_idx);
+void     reworkd_plat_set_dsp_cutoff_raw(uint32_t pwm_word);
+void     reworkd_plat_set_dsp_vca_mod(int32_t amp_offset);
+
+/* ------------------------------------------------------------------------- */
+/* Core REWORKD C11 Functions (Shared between Cortex-M3 & Host Static Lib)   */
+/* ------------------------------------------------------------------------- */
+
+/* reworkd_init_glob.c */
+void        reworkd_sram_zero_init(void);
+void        reworkd_init_lazy(void);
+void        reworkd_glob_apply_bits(uint16_t glob_flags);
+const char *reworkd_glob_format_label(uint8_t step_0_15, uint8_t bit_val);
+void        reworkd_glob_ext_ui_entry(uint8_t step_0_15, uint8_t bit_val);
+void        reworkd_glob_commit_entry(uint16_t new_flags);
+void        reworkd_request_flash_save(void);
+void        reworkd_service_deferred_flash(void);
+
+/* reworkd_midi_cc.c */
+uint8_t     reworkd_midi_clamp7(int32_t val);
+uint8_t     reworkd_midi_is_stock_cc(uint8_t cc);
+void        reworkd_midi_cc_dispatch(uint8_t rx_ch, uint8_t cc, uint8_t val);
+void        reworkd_program_change(uint8_t pc);
+uint32_t    reworkd_midi_rx_ext(uint32_t rx_ch, uint32_t status_hi,
+                                uint32_t d1, uint32_t d2);
+
+/* reworkd_voice_arp.c */
+void        reworkd_arp_set_state(uint8_t new_state);
+uint8_t     reworkd_arp_get_state(void);
+uint8_t     reworkd_arp_is_enabled(void);
+uint8_t     reworkd_arp_step_ticks_for_current(void);
+uint8_t     reworkd_arp_gate_ticks_for_step(uint8_t step_ticks);
+void        reworkd_arp_reset_on_start(void);
+void        reworkd_arp_stop(void);
+void        reworkd_arp_flush(void);
+void        reworkd_arp_note_on(uint8_t note, uint8_t vel);
+void        reworkd_arp_note_off(uint8_t note);
+void        reworkd_arp_ppqn_tick(void);
+
+void        reworkd_voice_set_mode(uint8_t cc14_val);
+void        reworkd_voice_set_chord_type(uint8_t cc15_val);
+void        reworkd_voice_set_vco_oct(uint8_t vco_idx, uint8_t cc_val);
+int8_t      reworkd_voice_get_vco_oct(uint8_t vco_idx);
+void        reworkd_voice_compute_chord_notes(uint8_t root_note, uint8_t out_vcos[3]);
+void        reworkd_voice_compute_drift_q8(int16_t out_q8[3]);
+uint8_t     reworkd_voice_note_on(uint8_t rx_ch, uint8_t note, uint8_t vel);
+uint8_t     reworkd_voice_note_off(uint8_t rx_ch, uint8_t note);
+uint8_t     reworkd_vco_assign_hook(uint32_t vco_idx, uint32_t note_q8, uint32_t mode_flags);
+uint8_t     reworkd_touch_arp_ingest(uint16_t touch_mask, uint16_t prev_mask, uint8_t ui_mode);
+
+/* reworkd_dsp_lfo_eg.c */
+void        reworkd_dsp_on_note_on(uint8_t note, uint8_t vel);
+void        reworkd_dsp_on_note_off(void);
+void        reworkd_lfo2_ppqn_tick(void);
+int8_t      reworkd_lfo2_sample_bipolar(void);
+uint32_t    reworkd_dsp_isr_fast(uint32_t raw_filter_pwm);
+void        reworkd_step_tx_hook(uint8_t note, uint8_t step_idx);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* REWORKD_HOOKS_H */

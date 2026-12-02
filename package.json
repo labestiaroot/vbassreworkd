@@ -1,0 +1,17 @@
+{
+  "name": "vbassreworkd",
+  "version": "3.0.0",
+  "description": "Experimental custom firmware for Korg Volca Bass (UNTESTED ON PHYSICAL HARDWARE)",
+  "private": false,
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "build": "node scripts/build-reworkd.mjs",
+    "test:host": "node tests/run-host-tests.mjs",
+    "test:emulator": "python tests/test_cortex_m3_unicorn.py --json",
+    "test": "node tests/run-host-tests.mjs"
+  }
+}
