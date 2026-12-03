@@ -535,9 +535,38 @@ static void test_arpeggiator_full_engine(void) {
     assert(s->arp_count == 0u);
     assert(s->arp_active_note == REWORKD_NOTE_NONE);
     assert(s->vco_notes[0] == REWORKD_NOTE_NONE);
+
+    /* 13. Touch Keyboard Poly3 with Arp OFF (reworkd_touch_arp_ingest) */
+    reworkd_sim_init(&ctx, 0u);
+    s = reworkd_sim_get_sram();
+    ctx.ui_mode = 0x00u;
+    ctx.touch_octave = 2u;
+    ctx.prev_touch_mask = 0u;
+    reworkd_sim_midi_cc(0u, REWORKD_CC_ARP_ENABLE, 0u);
+    reworkd_sim_midi_cc(0u, REWORKD_CC_VOICE_MODE, 30u); /* VB_VOICE_POLY3 */
+    assert(s->voice_mode == (uint8_t)VB_VOICE_POLY3);
+    assert(reworkd_sim_touch_update(0x0001u) == 1u);
+    assert(reworkd_sim_touch_update(0x0011u) == 1u);
+    assert(reworkd_sim_touch_update(0x0091u) == 1u);
+    assert(s->vco_notes[0] == 45u && s->vco_notes[1] == 49u && s->vco_notes[2] == 52u);
+
+    /* Release-before-press swap in same scan frame (0x0091 -> 0x0181: release key 4, press key 8 = note 53) */
+    assert(reworkd_touch_arp_ingest(0x0181u, 0x0091u, 0x00u) == 1u);
+    assert(s->vco_notes[0] == 45u && s->vco_notes[1] == 53u && s->vco_notes[2] == 52u);
+
+    /* Releasing all keys leaves zero stuck notes */
+    assert(reworkd_touch_arp_ingest(0x0000u, 0x0181u, 0x00u) == 1u);
+    assert(s->vco_notes[0] == REWORKD_NOTE_NONE &&
+           s->vco_notes[1] == REWORKD_NOTE_NONE &&
+           s->vco_notes[2] == REWORKD_NOTE_NONE);
+
+    /* Switching back to VB_VOICE_UNISON with Arp OFF returns 0u */
+    reworkd_sim_midi_cc(0u, REWORKD_CC_VOICE_MODE, 0u);
+    assert(s->voice_mode == (uint8_t)VB_VOICE_UNISON);
+    assert(reworkd_touch_arp_ingest(0x0001u, 0x0000u, 0x00u) == 0u);
 }
 
-static void test_modulation_and_v201_parity(void) {
+static void test_livesp16_modulation_and_v201_parity(void) {
     reworkd_sim_ctx_t ctx;
     reworkd_sram_t *s;
     uint32_t pwm_mid;
@@ -775,7 +804,7 @@ int main(void) {
     test_stress_zero_stuck_notes_and_voice_modes();
     test_multi_3ch_independent_and_wrap();
     test_arpeggiator_full_engine();
-    test_modulation_and_v201_parity();
+    test_livesp16_modulation_and_v201_parity();
     test_midi_clamp7_and_sysex_qa_guard();
     if (g_failures != 0) {
         fprintf(stderr, "REWORKD firmware C11 host emulation suite FAILED (%d failures)\n", g_failures);

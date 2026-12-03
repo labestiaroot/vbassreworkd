@@ -1,9 +1,9 @@
-# `REWORKD v3.00` User Guide
+# `REWORKD v2.0` ("Volca Bass mk2") User Guide
 
 > [!CAUTION]
-> **`REWORKD v3.00` is currently `UNTESTED LIVE` on physical Korg Volca Bass hardware.** Read [`DISCLAIMER.md`](./DISCLAIMER.md) before flashing.
+> **`REWORKD v2.0` is a Beta / WIP release (`First Live Hardware Tested`).** FSK flashing, boot, Global Menu `Steps 1..16`, touch play, Arpeggiator, and `Poly3` have been verified on a physical unit, while external MIDI DIN workflows remain **Pending Live MIDI Test**. Read [`DISCLAIMER.md`](./DISCLAIMER.md) before flashing.
 
-`REWORKD v3.00` expands the Korg Volca Bass while keeping its front-panel workflow and stock behavior intact by default. Every new feature starts disabled (`0`) in the extended Global Menu until enabled via `FUNC + Power` or MIDI CC.
+`REWORKD v2.0` ("**Volca Bass mk2**") is maintained as a **single rolling version** receiving continuous bugfixes on `v2.0` (`2.00` header). Every new feature starts disabled (`0`) in the extended Global Menu until enabled via `FUNC + Power` or MIDI CC, keeping stock front-panel behavior intact by default.
 
 ---
 
@@ -13,7 +13,7 @@
 
 | Power-On Combo | Function | 7-Segment Display |
 | :--- | :--- | :--- |
-| **`REC` + Power** | Firmware version check | Alternates MCU version (`3.00` on `REWORKD`) and `PSoC 1` touch MCU (`P0.08`) |
+| **`POWER + REC`** (`REC` + Power) | Firmware version check | Alternates MCU version (**`2.00`** on `REWORKD v2.0`) and intact stock `PSoC 1` touch MCU (**`P0.08`**) |
 | **`FUNC` + Power** | Extended Global Menu (`Steps 1..16`) | `"GLob"` + parameter code; press **`REC`** to save to Flash, **`PLAY`** to discard |
 | **`MEMORY` + Power** | Set base MIDI channel (`1..16`) | `"Ch01"` .. `"Ch16"` |
 | **`FUNC + MEMORY` + Power** | Factory Reset | Restores factory patterns and settings |
@@ -54,7 +54,7 @@ Touch any of Steps **`9..16`** in `FUNC + Power` to toggle its LED and view its 
 
 ## 2. The 7 Voice Modes (`CC 14`) & Chord Types (`CC 15`)
 
-The Volca Bass has three real analog VCOs (`VCO1`, `VCO2`, `VCO3`) summed into a shared analog VCF and VCA. Select how incoming notes map to the three VCOs with **`CC 14`**:
+The Volca Bass has three real analog VCOs (`VCO1`, `VCO2`, `VCO3`) summed into a shared analog VCF and VCA. Select how incoming notes map to the three VCOs with **`CC 14`** (or enable Global Step 12 `PLy1` for `Poly3` at boot):
 
 | Mode | ID | `CC 14` Range | VCO1 / VCO2 / VCO3 Assignment | MIDI Channel(s) |
 | :--- | :---: | :---: | :--- | :--- |
@@ -65,6 +65,9 @@ The Volca Bass has three real analog VCOs (`VCO1`, `VCO2`, `VCO3`) summed into a
 | **`Chord`** | `4` | `86..106` | Plays a 3-note chord selected by **`CC 15`** across `VCO1..VCO3`. | Base `Ch N` |
 | **`VcoCycle`** | `5` | `107..117` | Rotates each Note-On sequentially across `VCO1 -> VCO2 -> VCO3` for per-oscillator timbral variation. | Base `Ch N` |
 | **`Multi-3Ch`** | `6` | `118..127` | **3-channel multitimbral:** `Ch N -> VCO1`, `Ch N+1 -> VCO2`, `Ch N+2 -> VCO3` (modulo-16 wrap: if `N = 15`, uses `15, 16, 1`). | `Ch N`, `N+1`, `N+2` |
+
+> [!TIP]
+> **Playing `Poly3` Chords on the 16-Key Touch Strip:** Set Global Step 9 to **`ArPo`** (Arp Off) and Step 12 to **`PLy1`** (`Poly3`). For full sustained 3-note chords without short EG decay cutting off added voices, toggle **`FUNC + SUSTAIN ON`** or disable **`AMP EG`** (`FUNC + AMP EG`) on the front panel.
 
 ### 2.1 Chord Types (`CC 15` in `Chord` Mode)
 
@@ -82,7 +85,7 @@ The Volca Bass has three real analog VCOs (`VCO1`, `VCO2`, `VCO3`) summed into a
 ### 2.2 Single-Trigger vs Multi-Trigger EG
 
 In paraphonic modes (`Poly3`, `VcoCycle`, `Chord`, `Multi-3Ch`):
-- **Single-Trigger (default):** The EG fires when transitioning from 0 active voices to 1 (`prev_active == 0`). Legato notes added on free VCOs update pitch without re-triggering the envelope attack.
+- **Single-Trigger (default):** The EG fires when transitioning from 0 active voices to 1 (`prev_active == 0`). Legato notes added on free VCOs update pitch and unmute the newly assigned physical VCO audio gates without re-triggering the envelope attack.
 - **Multi-Trigger:** When multi-trigger is active (`voice_cursor` bit 5), every Note-On on any VCO or `Multi-3Ch` channel re-triggers the EG on the active VCO mask with incoming velocity.
 
 > [!NOTE]
@@ -107,12 +110,15 @@ The arpeggiator queues up to `16` notes and runs locked to `24 PPQN` (internal c
 | **`119`** | **Flush / Panic** | `127`: Flush | Clears arp queues, releases Latch, and triggers `All Notes Off`. |
 
 ### Touch 16-Key & MIDI IN Integration
-- **16-Key Touch Strip:** When the arpeggiator is enabled (`CC 80 >= 64` or Step 9 `ArP1`), pressing touch keys `1..16` in Play/Note mode feeds notes (`21 + oct * 12 + key`, velocity `127`) directly into the arpeggiator queue.
-- **MIDI IN + Start/Stop:** External MIDI Note-On/Off on Base `Ch N` merges into the same `16`-note buffer. `MIDI Start (0xFA)` resets `arp_step_idx = 0` and fires Step 0 immediately; `MIDI Stop (0xFC)` releases the active gate and enters `LATCHED` (if Latch is On) or `IDLE`.
+- **16-Key Touch Strip (Verified Live):** When the arpeggiator is enabled (`CC 80 >= 64` or Step 9 `ArP1`), pressing touch keys `1..16` in Play/Note mode feeds notes (`21 + oct * 12 + key`, velocity `127`) directly into the arpeggiator queue.
+- **MIDI IN + Start/Stop (Pending Live MIDI Test):** External MIDI Note-On/Off on Base `Ch N` merges into the same `16`-note buffer. `MIDI Start (0xFA)` resets `arp_step_idx = 0` and fires Step 0 immediately; `MIDI Stop (0xFC)` releases the active gate and enters `LATCHED` (if Latch is On) or `IDLE`.
 
 ---
 
 ## 4. Extended Synthesis: Dual ADSR, Cutoff, Velocity Accent, LFO 2.0 & Per-VCO
+
+> [!NOTE]
+> The MIDI-driven synthesis parameters in Section 4 are verified in C11 host simulation and ARM Cortex-M3 emulation and are **Pending Live MIDI Test** on physical hardware.
 
 ### 4.1 Dual ADSR (`CC 70`, `CC 46`, `CC 72..79`)
 
@@ -150,7 +156,17 @@ Set **`CC 70 = 64..127`** (or Global Step 13 `dEn1`) to split VCF and VCA envelo
 
 ## 5. Three Quick Practical Recipes
 
-### Recipe 1: `Multi-3Ch` Three-Track Analog Bassline
+### Recipe 1: Clock-Synced Latching Arpeggiator from the 16-Key Touch Keyboard *(Verified Live)*
+1. In `FUNC + Power`, enable Step `9` (**`ArP1`**) and Step `10` (**`Ltc1`**), then press **`REC`** to save (or send `CC 80 = 127` and `CC 84 = 127`).
+2. Press **`PLAY`** (or sync via `SYNC IN` / `MIDI Clock 0xF8`) and tap notes on the 16-key touch panel—lift your fingers and the latched pattern locks to clock.
+3. Optional MIDI customization: `CC 81 = 60` (`Up-Down`), `CC 82 = 40` (`2 Octaves`), `CC 83 = 70` (`1/16`), `CC 85 = 50` (~`42%` Gate), `CC 86 = 45` (subtle swing), `CC 119 = 127` (Flush).
+
+### Recipe 2: `Poly3` Paraphonic Chords on the Touch Strip *(Verified Live)*
+1. Enable Step `12` (**`PLy1`**) and ensure Step `9` is **`ArPo`** (Arp Off) in `FUNC + Power`, then press **`REC`**.
+2. Toggle **`FUNC + SUSTAIN ON`** (or disable **`AMP EG`**) on the front panel so all 3 voices ring out cleanly.
+3. Hold up to 3 notes on the 16-key touch keyboard; optionally enable Step `13` (`dEn1`) and Step `15` (`drF1`) for Split Dual ADSR and Analog Drift.
+
+### Recipe 3: `Multi-3Ch` Three-Track Analog Bassline *(Pending Live MIDI Test)*
 1. Set your Volca Bass base MIDI channel to `1` (`MEMORY + Power` -> `Ch01`).
 2. Send **`CC 14 = 127`** (`Multi-3Ch`) on `Ch 1`.
 3. Optionally differentiate the three oscillators via MIDI on `Ch 1`:
@@ -158,16 +174,3 @@ Set **`CC 70 = 64..127`** (or Global Step 13 `dEn1`) to split VCF and VCA envelo
    - `CC 18 = 127` (`VCO2` Square), `CC 103 = 64` (`VCO2 0 Oct` mid riff)
    - `CC 19 = 0` (`VCO3` Saw), `CC 104 = 127` (`VCO3 +1 Oct` acid top line)
 4. Route 3 DAW/hardware sequencer tracks to **MIDI Ch 1**, **Ch 2**, and **Ch 3**—each plays its assigned VCO independently through the shared analog filter.
-
-### Recipe 2: `Poly3` Paraphonic Chords with Dual ADSR & Analog Drift
-1. Enable Steps `12` (`PLy1`), `13` (`dEn1`), and `15` (`drF1`) in `FUNC + Power` (and press `REC`), or send on `Ch 1`:
-   - `CC 14 = 30` (`Poly3`)
-   - `CC 70 = 127` (Split Dual ADSR)
-   - `CC 16 = 48` (Analog VCO Drift)
-2. Shape a plucky filter over a sustained amp: `CC 46 = 0`, `CC 76 = 55`, `CC 77 = 25`, `CC 78 = 40` (VCF) and `CC 73 = 5`, `CC 79 = 115`, `CC 72 = 75` (VCA).
-3. Play 3-note chords on your MIDI controller—Smart Voice Stealing keeps your lowest bass root intact if you add a 4th note.
-
-### Recipe 3: Clock-Synced Latching Arpeggiator from the 16-Key Touch Keyboard
-1. Turn on the arpeggiator and latch via **`CC 80 = 127`** and **`CC 84 = 127`** (or Global Steps `9 = ArP1`, `10 = Ltc1`).
-2. Pick **`CC 81 = 60`** (`Up-Down`), **`CC 82 = 40`** (`2 Octaves`), **`CC 83 = 70`** (`1/16` at `24 PPQN`), **`CC 85 = 50`** (~`42%` Gate), and **`CC 86 = 45`** (subtle swing).
-3. Press **`PLAY`** (or send `MIDI Clock 0xF8` + `Start 0xFA`) and tap notes on the 16-key touch panel—lift your fingers and the latched pattern locks to clock. Send `CC 119 = 127` anytime to flush.

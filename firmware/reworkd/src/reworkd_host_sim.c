@@ -151,6 +151,9 @@ void reworkd_plat_trigger_vco_note_q8(uint8_t vco_idx, uint16_t note_q8, uint8_t
 }
 
 void reworkd_plat_eg_note_on(uint8_t vco_mask, uint8_t velocity) {
+    if (velocity == 0u) {
+        return;
+    }
     if (g_sim_ctx != NULL && g_sim_ctx->eg_event_count < REWORKD_SIM_MAX_EVENTS) {
         reworkd_sim_eg_ev_t *ev = &g_sim_ctx->eg_events[g_sim_ctx->eg_event_count++];
         ev->is_on = 1u;

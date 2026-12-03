@@ -1,7 +1,7 @@
 {
   "name": "vbassreworkd",
-  "version": "3.0.0",
-  "description": "Experimental custom firmware for Korg Volca Bass (UNTESTED ON PHYSICAL HARDWARE)",
+  "version": "2.0.0",
+  "description": "REWORKD v2.0 (Volca Bass mk2) open-source custom firmware for Korg Volca Bass — First Live Hardware Tested (Beta/WIP)",
   "private": false,
   "type": "module",
   "license": "MIT",

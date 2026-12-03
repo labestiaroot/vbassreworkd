@@ -1,6 +1,7 @@
-# `REWORKD v3.00` MIDI & Global Parameter Reference
+# `REWORKD v2.0` ("Volca Bass mk2") MIDI & Global Parameter Reference
 
-Exact 1:1 MIDI contract defined in [`firmware/reworkd/include/reworkd_midi_map.h`](./firmware/reworkd/include/reworkd_midi_map.h) and implemented in [`firmware/reworkd/src/reworkd_midi_cc.c`](./firmware/reworkd/src/reworkd_midi_cc.c).
+> [!NOTE]
+> **Verification Status:** The MIDI contract below is verified 1:1 against [`firmware/reworkd/include/reworkd_midi_map.h`](./firmware/reworkd/include/reworkd_midi_map.h), [`firmware/reworkd/src/reworkd_midi_cc.c`](./firmware/reworkd/src/reworkd_midi_cc.c), Host C11 tests, and ARM Cortex-M3 Unicorn emulation. External MIDI DIN hardware workflows are **Pending Live MIDI Test** on physical hardware.
 
 All MIDI data bytes are clamped safely to 7-bit (`0..127`). Synthesis CCs listen on the Volca Bass **Base Channel (`Ch N`)**; Note-On/Off and Channel Mode panic messages (`CC 120..127`) also respond on `Ch N+1` and `Ch N+2` (modulo-16) when **`Multi-3Ch`** (`CC 14 = 118..127`) is active.
 
@@ -113,7 +114,7 @@ All MIDI data bytes are clamped safely to 7-bit (`0..127`). Synthesis CCs listen
 
 ## 4. `GLOB.flags` Bitfield (`0xFF00` — Steps `9..16`)
 
-Stock Global bits `0..7` occupy `0x00FF`. `REWORKD` stores Steps `9..16` in the upper byte `0xFF00`:
+Stock Global bits `0..7` occupy `0x00FF`. `REWORKD v2.0` stores Steps `9..16` in the upper byte `0xFF00`:
 
 | Bit | Mask | Step | Off / On Display | Parameter |
 | :---: | :---: | :---: | :---: | :--- |

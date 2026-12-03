@@ -751,6 +751,8 @@ REWORKD_ARP_SEC uint8_t reworkd_voice_note_on(uint8_t rx_ch, uint8_t note, uint8
     if (trig_mask != 0u) {
         if ((s->voice_cursor & REWORKD_VC_TRIG_MULTI_BIT) != 0u || prev_active == 0u) {
             reworkd_plat_eg_note_on(trig_mask, vel);
+        } else {
+            reworkd_plat_eg_note_on(trig_mask, 0u);
         }
     }
     return 1u;
@@ -857,6 +859,9 @@ REWORKD_ARP_SEC uint8_t reworkd_vco_assign_hook(uint32_t vco_idx, uint32_t note_
 
 REWORKD_ARP_SEC uint8_t reworkd_touch_arp_ingest(uint16_t touch_mask, uint16_t prev_mask,
                                                  uint8_t ui_mode) {
+    const reworkd_sram_t *s = reworkd_sram_ptr();
+    uint8_t arp_on;
+    uint8_t poly_touch;
     uint16_t pressed;
     uint16_t released;
     uint8_t oct;
@@ -864,8 +869,12 @@ REWORKD_ARP_SEC uint8_t reworkd_touch_arp_ingest(uint16_t touch_mask, uint16_t p
 
     reworkd_init_lazy();
 
-    /* Only intercept touch keyboard for arpeggiator in Play/Note modes (0x00 or 0x27) */
-    if (reworkd_arp_is_enabled() == 0u || (ui_mode != 0x00u && ui_mode != 0x27u)) {
+    arp_on = reworkd_arp_is_enabled();
+    poly_touch = (uint8_t)(s->voice_mode != (uint8_t)VB_VOICE_UNISON &&
+                           s->voice_mode != (uint8_t)VB_VOICE_MULTI_3CH);
+
+    /* Only intercept touch keyboard for arpeggiator/paraphonic in Play/Note modes (0x00 or 0x27) */
+    if ((arp_on == 0u && poly_touch == 0u) || (ui_mode != 0x00u && ui_mode != 0x27u)) {
         return 0u;
     }
 
@@ -873,14 +882,32 @@ REWORKD_ARP_SEC uint8_t reworkd_touch_arp_ingest(uint16_t touch_mask, uint16_t p
     released = (uint16_t)(prev_mask & (uint16_t)(~touch_mask));
     oct = reworkd_plat_get_touch_octave();
 
-    for (k = 0u; k < 16u; ++k) {
-        uint16_t bit = (uint16_t)(1u << k);
-        uint8_t midi_note = reworkd_clamp_note_i32(21 + ((int32_t)oct * 12) + (int32_t)k);
-        if ((pressed & bit) != 0u) {
-            reworkd_arp_note_on(midi_note, 127u);
+    if (arp_on != 0u) {
+        for (k = 0u; k < 16u; ++k) {
+            uint16_t bit = (uint16_t)(1u << k);
+            uint8_t midi_note = reworkd_clamp_note_i32(21 + ((int32_t)oct * 12) + (int32_t)k);
+            if ((pressed & bit) != 0u) {
+                reworkd_arp_note_on(midi_note, 127u);
+            }
+            if ((released & bit) != 0u) {
+                reworkd_arp_note_off(midi_note);
+            }
         }
-        if ((released & bit) != 0u) {
-            reworkd_arp_note_off(midi_note);
+    } else {
+        uint8_t base_ch = reworkd_plat_get_base_channel();
+        for (k = 0u; k < 16u; ++k) {
+            uint16_t bit = (uint16_t)(1u << k);
+            if ((released & bit) != 0u) {
+                uint8_t midi_note = reworkd_clamp_note_i32(21 + ((int32_t)oct * 12) + (int32_t)k);
+                reworkd_voice_note_off(base_ch, midi_note);
+            }
+        }
+        for (k = 0u; k < 16u; ++k) {
+            uint16_t bit = (uint16_t)(1u << k);
+            if ((pressed & bit) != 0u) {
+                uint8_t midi_note = reworkd_clamp_note_i32(21 + ((int32_t)oct * 12) + (int32_t)k);
+                reworkd_voice_note_on(base_ch, midi_note, 127u);
+            }
         }
     }
 

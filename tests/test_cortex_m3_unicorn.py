@@ -55,6 +55,7 @@ from unicorn.arm_const import (
 
 WORKSPACE_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_FW_BIN_PATH = WORKSPACE_ROOT / "build" / "volca_bass_reworkd.bin"
+DEFAULT_ELF_PATH = WORKSPACE_ROOT / "build" / "reworkd.elf"
 
 # Toshiba TMPM330 / Volca Bass Memory Map
 FLASH_BASE = 0x00000000
@@ -89,6 +90,7 @@ REWORKD_NOTE_NONE = 0xFF
 RAM_UART_PARSER = 0x20000410
 RAM_CLOCK_ENGINE = 0x20000450
 RAM_MIDI_TX_EN = 0x20000790
+RAM_EG_STATE = 0x200007BC
 RAM_SYNTH_STATE = 0x200008BC
 RAM_GLOB_CACHE = 0x20000F54
 RAM_TOUCH_STATE = 0x20000F70
@@ -106,13 +108,46 @@ WDT_WDMOD_ADDR = 0x40040000
 WDT_WDCR_ADDR = 0x40040004
 
 
+def resolve_elf_symbol(symbol_name: str, elf_path: Path = DEFAULT_ELF_PATH) -> int:
+    """Resolve an ELF32 symbol's even Thumb address from .symtab."""
+    if not elf_path.exists():
+        raise FileNotFoundError(f"ELF file not found for symbol resolution: {elf_path}")
+    data = elf_path.read_bytes()
+    if data[:4] != b"\x7fELF" or data[4] != 1 or data[5] != 1:
+        raise AssertionError(f"Expected little-endian ELF32 file at {elf_path}")
+    e_shoff = struct.unpack_from("<I", data, 32)[0]
+    e_shentsize, e_shnum = struct.unpack_from("<HH", data, 46)
+    for idx in range(e_shnum):
+        hdr_off = e_shoff + idx * e_shentsize
+        _sh_name, sh_type, _flags, _addr, sh_offset, sh_size, sh_link, _info, _align, sh_entsize = struct.unpack_from(
+            "<10I", data, hdr_off
+        )
+        if sh_type != 2:  # SHT_SYMTAB
+            continue
+        str_hdr_off = e_shoff + sh_link * e_shentsize
+        str_offset, str_size = struct.unpack_from("<II", data, str_hdr_off + 16)
+        strtab = data[str_offset : str_offset + str_size]
+        entsize = sh_entsize or 16
+        for sym_off in range(sh_offset, sh_offset + sh_size, entsize):
+            st_name, st_value, _st_size, _st_info, _st_other, _st_shndx = struct.unpack_from("<IIIBBH", data, sym_off)
+            if st_name >= len(strtab):
+                continue
+            nul = strtab.find(b"\x00", st_name)
+            name = strtab[st_name:nul].decode("utf-8", errors="replace") if nul != -1 else ""
+            if name == symbol_name:
+                return st_value & ~1
+    raise AssertionError(f"Symbol {symbol_name!r} not found in {elf_path}")
+
+
 class Tmpm330Emulator:
     """Real Thumb-2 Cortex-M3 emulator for volca_bass_reworkd.bin."""
 
-    def __init__(self, fw_bytes: bytes) -> None:
+    def __init__(self, fw_bytes: bytes, elf_path: Path = DEFAULT_ELF_PATH) -> None:
         if len(fw_bytes) != FLASH_SIZE:
             raise AssertionError(f"Expected {FLASH_SIZE} B firmware, got {len(fw_bytes)} B")
         self.fw_bytes = fw_bytes
+        self.elf_path = elf_path
+        self.max_isr_insns = 0
 
         self.uc = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
 
@@ -377,6 +412,14 @@ class Tmpm330Emulator:
             self.uc.reg_write(UC_ARM_REG_R0, ch)
             self._simulate_bx_lr()
 
+        # FUN_00000e2e(port, pin, val)
+        def h_0e2e() -> None:
+            port = self.uc.reg_read(UC_ARM_REG_R0)
+            pin = self.uc.reg_read(UC_ARM_REG_R1)
+            val = self.uc.reg_read(UC_ARM_REG_R2)
+            self._record_callee("FUN_00000e2e", 0x0E2E, port=port, pin=pin, val=val)
+            self._simulate_bx_lr()
+
         # FUN_00001054(str4_ptr, pos, len)
         def h_1054() -> None:
             ptr = self.uc.reg_read(UC_ARM_REG_R0)
@@ -396,12 +439,14 @@ class Tmpm330Emulator:
         def h_4314() -> None:
             mask = self.uc.reg_read(UC_ARM_REG_R0) & 0xFF
             vel = self.uc.reg_read(UC_ARM_REG_R1) & 0xFF
+            self.write_u8(RAM_EG_STATE + 0x06, self.read_u8(RAM_EG_STATE + 0x06) | (mask & 0x07))
             self._record_callee("FUN_00004314", 0x4314, vco_mask=mask, velocity=vel)
             self._simulate_bx_lr()
 
         # FUN_000044d8(vco_mask)
         def h_44d8() -> None:
             mask = self.uc.reg_read(UC_ARM_REG_R0) & 0xFF
+            self.write_u8(RAM_EG_STATE + 0x06, self.read_u8(RAM_EG_STATE + 0x06) & ~(mask & 0x07))
             self._record_callee("FUN_000044d8", 0x44D8, vco_mask=mask)
             self._simulate_bx_lr()
 
@@ -412,6 +457,12 @@ class Tmpm330Emulator:
             mode_flags = self.uc.reg_read(UC_ARM_REG_R2) & 0xFF
             self._record_callee("FUN_00004d10", 0x4D10, vco_idx=vco, note_q8=note_q8, mode_flags=mode_flags)
             self.uc.reg_write(UC_ARM_REG_R0, 1)
+            self._simulate_bx_lr()
+
+        # FUN_000053f8(touch_mask)
+        def h_53f8() -> None:
+            mask = self.uc.reg_read(UC_ARM_REG_R0) & 0xFFFF
+            self._record_callee("FUN_000053f8", 0x53F8, touch_mask=mask)
             self._simulate_bx_lr()
 
         # FUN_00007080(wave_mask_3b)
@@ -453,15 +504,18 @@ class Tmpm330Emulator:
         self.stock_callees = {
             0x00000670: h_0670,
             0x000009C4: h_09c4,
+            0x00000E2E: h_0e2e,
             0x00001054: h_1054,
             0x00001BCC: h_1bcc,
             0x000024EC: make_void_stub(0x24EC, "FUN_000024ec"),
             0x000030E8: make_void_stub(0x30E8, "FUN_000030e8"),
             0x000032D0: make_void_stub(0x32D0, "FUN_000032d0"),
+            0x00003F8C: make_void_stub(0x3F8C, "FUN_00003f8c"),
             0x00004314: h_4314,
             0x000044D8: h_44d8,
             0x00004728: make_void_stub(0x4728, "FUN_00004728"),
             0x00004D10: h_4d10,
+            0x000053F8: h_53f8,
             0x00005594: make_void_stub(0x5594, "FUN_00005594"),
             0x00007080: h_7080,
             0x00007230: make_void_stub(0x7230, "FUN_00007230"),
@@ -783,6 +837,9 @@ def test_emu_05_note_on_off_and_arp_clock(emu: Tmpm330Emulator) -> Dict[str, Any
     assert sram["vco_notes"] == [48, 55, 60], f"Poly3 notes={sram['vco_notes']}"
     assert len(emu.events_named("FUN_00004d10")) == 3
     assert len(emu.events_named("FUN_00004314")) == 1  # single trigger
+    assert emu.read_u8(RAM_EG_STATE + 0x06) == 0x07, f"Poly3 eg[0x06]={emu.read_u8(RAM_EG_STATE + 0x06):#x}"
+    assert len(emu.events_named("FUN_00003f8c")) == 2
+    assert [(e["port"], e["pin"], e["val"]) for e in emu.events_named("FUN_00000e2e")] == [(2, 9, 1), (2, 10, 1)]
 
     # 4th note steals non-root voice while preserving lowest root 48
     _, sp_b, sp_a = emu.call_fn(0x00003BFA, (0, 64, 110))
@@ -898,7 +955,22 @@ def test_emu_06_remaining_hooks(emu: Tmpm330Emulator) -> Dict[str, Any]:
     assert sp_a == sp_b, "Touch Key fallback SP mismatch"
     assert len(emu.events_named("FUN_00007d58")) == 1, "Touch Key did not fall back to FUN_00007d58"
 
+    # 4a-bis: ui_mode == 0x00 + Arp OFF + Unison -> falls back to FUN_00007d58 without calling reworkd_touch_arp_ingest
+    touch_arp_ingest_addr = resolve_elf_symbol("reworkd_touch_arp_ingest", emu.elf_path)
+    emu.call_fn(0x00003AE8, (0, 80, 0))  # ensure arp_cfg bit 0 == 0 (Arp disabled)
+    assert (emu.read_reworkd_sram()["arp_cfg"] & 0x01) == 0, "CC 80=0 did not clear arp_cfg bit 0"
+    emu.write_u8(RAM_TOUCH_STATE + 0x0F, 0x00)
+    emu.write_u16(RAM_TOUCH_STATE + 0x14, 0x0000)
+    emu.clear_trace()
+    sp_b, sp_a = emu.run_range(0x00001A51, 0x00001A54, regs={UC_ARM_REG_R0: 0x0001, UC_ARM_REG_R1: 0})
+    assert sp_a == sp_b, "Touch Key Arp-OFF SP mismatch"
+    assert len(emu.events_named("FUN_00007d58")) == 1, "Touch Key Arp-OFF did not fall back to FUN_00007d58"
+    assert touch_arp_ingest_addr not in emu.executed_addrs, (
+        f"Touch Key Arp-OFF unexpectedly executed reworkd_touch_arp_ingest ({touch_arp_ingest_addr:#010x})"
+    )
+
     # 4b: ui_mode == 0x00 + Arp ON -> ingests keys 0 & 2 (octave=2 -> notes 45, 47)
+    emu.call_fn(0x00003AE8, (0, 80, 127))  # re-enable Arp
     emu.call_fn(0x00003AE8, (0, 119, 127))  # flush arp
     emu.write_u8(RAM_TOUCH_STATE + 0x0F, 0x00)
     emu.write_u16(RAM_TOUCH_STATE + 0x14, 0x0000)
@@ -908,6 +980,54 @@ def test_emu_06_remaining_hooks(emu: Tmpm330Emulator) -> Dict[str, Any]:
     assert sp_a == sp_b, "Touch Key arp SP mismatch"
     assert len(emu.events_named("FUN_00007d58")) == 0, "Touch Key arp unexpectedly called FUN_00007d58"
     assert emu.read_reworkd_sram()["arp_sorted"][:2] == [45, 47], "Touch Key arp notes mismatch"
+
+    # 4c: Touch Poly3 with Arp OFF (PLy1 + ArPo)
+    emu.reset_sram()
+    emu.seed_glob_record(flags=0x0861, midi_ch=0)
+    emu.call_fn(0x00003AE8, (0, 80, 0))   # Arp OFF
+    emu.call_fn(0x00003AE8, (0, 14, 30))  # Poly3
+    assert emu.read_u8(RAM_EG_STATE + 0x06) == 0x00, "eg[0x06] must start at 0"
+    emu.write_u8(RAM_TOUCH_STATE + 0x0F, 0x00)
+    emu.write_u16(RAM_TOUCH_STATE + 0x14, 0x0000)
+    emu.write_u8(RAM_SYNTH_STATE + 0x85, 2)
+    emu.write_u8(RAM_SYNTH_STATE + 0x0F, 0x01)
+    emu.clear_trace()
+    for mask in (0x0001, 0x0011, 0x0091):
+        sp_b, sp_a = emu.run_range(0x00001A51, 0x00001A54, regs={UC_ARM_REG_R0: mask, UC_ARM_REG_R1: 0})
+        assert sp_a == sp_b, f"Touch Poly3 SP mismatch on mask {mask:#06x}"
+    assert emu.read_reworkd_sram()["vco_notes"] == [45, 49, 52], "Touch Poly3 vco_notes mismatch"
+    assert len(emu.events_named("FUN_00007d58")) == 0, "Touch Poly3 unexpectedly called FUN_00007d58"
+    assert [e["touch_mask"] for e in emu.events_named("FUN_000053f8")] == [0x0001, 0x0011, 0x0091]
+    assert emu.read_u8(RAM_EG_STATE + 0x06) == 0x07, "Touch Poly3 did not open all 3 VCO physical audio gates"
+    assert emu.read_u8(RAM_SYNTH_STATE + 0x0F) == 0x01, "Touch Poly3 clobbered front-panel VCO group mask"
+
+    # Hold same mask 0x0091 -> no-op
+    emu.clear_trace()
+    sp_b, sp_a = emu.run_range(0x00001A51, 0x00001A54, regs={UC_ARM_REG_R0: 0x0091, UC_ARM_REG_R1: 0})
+    assert sp_a == sp_b, "Touch Poly3 hold SP mismatch"
+    assert len(emu.events_named("FUN_00007d58")) == 0
+    assert len(emu.events_named("FUN_00004d10")) == 0
+
+    # Release Key 4 (0x0081) -> VCO2 off (vco_mask == 0x02)
+    emu.clear_trace()
+    sp_b, sp_a = emu.run_range(0x00001A51, 0x00001A54, regs={UC_ARM_REG_R0: 0x0081, UC_ARM_REG_R1: 0})
+    assert sp_a == sp_b, "Touch Poly3 release key 4 SP mismatch"
+    assert emu.read_reworkd_sram()["vco_notes"] == [45, REWORKD_NOTE_NONE, 52]
+    assert [e["vco_mask"] for e in emu.events_named("FUN_000044d8")] == [0x02]
+
+    # Release remaining keys (0x0000) -> all VCOs and gates off
+    emu.clear_trace()
+    sp_b, sp_a = emu.run_range(0x00001A51, 0x00001A54, regs={UC_ARM_REG_R0: 0x0000, UC_ARM_REG_R1: 0})
+    assert sp_a == sp_b, "Touch Poly3 release all SP mismatch"
+    assert emu.read_reworkd_sram()["vco_notes"] == [REWORKD_NOTE_NONE, REWORKD_NOTE_NONE, REWORKD_NOTE_NONE]
+    assert emu.read_u8(RAM_EG_STATE + 0x06) == 0x00
+
+    # Non-play panel mode (ui_mode = 0x05) while still in Poly3 -> falls back to FUN_00007d58
+    emu.write_u8(RAM_TOUCH_STATE + 0x0F, 0x05)
+    emu.clear_trace()
+    sp_b, sp_a = emu.run_range(0x00001A51, 0x00001A54, regs={UC_ARM_REG_R0: 0x0003, UC_ARM_REG_R1: 0})
+    assert sp_a == sp_b, "Touch Poly3 non-play fallback SP mismatch"
+    assert len(emu.events_named("FUN_00007d58")) == 1
 
     # 5. Step TX 0x51AA -> bl 0xB828
     pat = bytearray(256)
@@ -973,7 +1093,6 @@ def test_emu_06_remaining_hooks(emu: Tmpm330Emulator) -> Dict[str, Any]:
 
 def test_emu_07_dsp_isr_fast(emu: Tmpm330Emulator) -> Dict[str, Any]:
     emu.reset_sram()
-    emu.call_fn(0x00003AE8, (0, 14, 0))  # lazy init -> cutoff_cc74 = 0x80 (bypass)
 
     preserved_regs = {
         UC_ARM_REG_R1: 0x11112222,
@@ -989,7 +1108,27 @@ def test_emu_07_dsp_isr_fast(emu: Tmpm330Emulator) -> Dict[str, Any]:
         UC_ARM_REG_R11: 0xBBBBCCCC,
     }
 
-    # 1. Bypass (cutoff_cc74 = 0x80)
+    # 0. Uninitialized SRAM guard (magic == 0x0000, cutoff_cc74 == 0x00)
+    assert emu.read_reworkd_sram()["magic"] == 0x0000
+    assert emu.read_reworkd_sram()["cutoff_cc74"] == 0x00
+    emu.clear_trace()
+    emu.write_u32(RAM_DSP_STATE, 0)
+    sp_b, sp_a = emu.run_range(
+        0x0000A2D9,
+        0x0000A2DC,
+        regs={**preserved_regs, UC_ARM_REG_R0: 0x00400000},
+        sp=0x20001F80,
+    )
+    assert sp_a == sp_b
+    uninit_insns = emu.last_run_insns
+    assert uninit_insns <= 20, f"DSP ISR uninit guard took {uninit_insns} insns (> 20)"
+    assert emu.read_u32(RAM_DSP_STATE) == 0x00500000
+    for r_id, expected in preserved_regs.items():
+        actual = emu.uc.reg_read(r_id)
+        assert actual == expected, f"Register {r_id} clobbered: {actual:#x} != {expected:#x}"
+
+    # 1. Default bypass (magic == 0x5257, cutoff_cc74 == 0x80, lfo_cutoff_depth == 0)
+    emu.call_fn(0x00003AE8, (0, 14, 0))  # lazy init -> cutoff_cc74 = 0x80 (bypass)
     emu.clear_trace()
     emu.write_u32(RAM_DSP_STATE, 0)
     sp_b, sp_a = emu.run_range(
@@ -1000,7 +1139,7 @@ def test_emu_07_dsp_isr_fast(emu: Tmpm330Emulator) -> Dict[str, Any]:
     )
     assert sp_a == sp_b
     bypass_insns = emu.last_run_insns
-    assert bypass_insns < 150, f"DSP ISR bypass took {bypass_insns} insns (>= 150)"
+    assert bypass_insns <= 25, f"DSP ISR bypass took {bypass_insns} insns (> 25)"
     assert emu.read_u32(RAM_DSP_STATE) == 0x00500000
     for r_id, expected in preserved_regs.items():
         actual = emu.uc.reg_read(r_id)
@@ -1018,18 +1157,45 @@ def test_emu_07_dsp_isr_fast(emu: Tmpm330Emulator) -> Dict[str, Any]:
     )
     assert sp_a == sp_b
     active_insns = emu.last_run_insns
-    assert active_insns < 150, f"DSP ISR active took {active_insns} insns (>= 150)"
+    assert active_insns <= 45, f"DSP ISR active took {active_insns} insns (> 45)"
     assert emu.read_u32(RAM_DSP_STATE) == 0x00740000
     for r_id, expected in preserved_regs.items():
         actual = emu.uc.reg_read(r_id)
         assert actual == expected, f"Register {r_id} clobbered: {actual:#x} != {expected:#x}"
 
+    # 3. Active CC 74 = 100 + LFO 2.0 modulation (CC 29 = 64, lfo_phase_hi = 192 -> +0x00080000 -> 0x007C0000)
+    emu.call_fn(0x00003AE8, (0, 29, 64))
+    emu.write_u8(REWORKD_SRAM_BASE + 0x40, 192)
+    emu.clear_trace()
+    emu.write_u32(RAM_DSP_STATE, 0)
+    sp_b, sp_a = emu.run_range(
+        0x0000A2D9,
+        0x0000A2DC,
+        regs={**preserved_regs, UC_ARM_REG_R0: 0x00400000},
+        sp=0x20001F80,
+    )
+    assert sp_a == sp_b
+    lfo_active_insns = emu.last_run_insns
+    assert lfo_active_insns <= 45, f"DSP ISR LFO active took {lfo_active_insns} insns (> 45)"
+    assert emu.read_u32(RAM_DSP_STATE) == 0x007C0000
+    for r_id, expected in preserved_regs.items():
+        actual = emu.uc.reg_read(r_id)
+        assert actual == expected, f"Register {r_id} clobbered: {actual:#x} != {expected:#x}"
+
+    max_isr_insns = max(uninit_insns, bypass_insns, active_insns, lfo_active_insns)
+    assert max_isr_insns <= 45, f"DSP ISR max latency took {max_isr_insns} insns (> 45)"
+    emu.max_isr_insns = max_isr_insns
+
     return {
+        "uninitPwm": hex(0x00500000),
         "bypassPwm": hex(0x00500000),
         "activePwm": hex(0x00740000),
+        "lfoActivePwm": hex(0x007C0000),
+        "uninitInsns": uninit_insns,
         "bypassInsns": bypass_insns,
         "activeInsns": active_insns,
-        "maxIsrInsns": max(bypass_insns, active_insns),
+        "lfoActiveInsns": lfo_active_insns,
+        "maxIsrInsns": max_isr_insns,
         "regsIntact": True,
     }
 
@@ -1039,6 +1205,7 @@ def test_emu_08_hardware_protection(emu: Tmpm330Emulator) -> Dict[str, Any]:
     assert len(emu.flash_write_attempts) == 0, f"Unexpected Flash writes: {emu.flash_write_attempts}"
     assert len(emu.sram_overlay_writes) == 0, f"Unexpected SRAM overlay writes: {emu.sram_overlay_writes}"
     assert emu.min_sp > SP_MIN_SAFE_GUARD, f"Stack breached guard: min_sp={emu.min_sp:#x} <= {SP_MIN_SAFE_GUARD:#x}"
+    assert emu.max_isr_insns <= 45, f"ISR latency exceeded 45 insns: {emu.max_isr_insns}"
     free_stack_bytes = emu.min_sp - SP_MIN_SAFE_GUARD + 896  # SP_MIN_SAFE_GUARD is 896 B below 0x20002000
     stack_used_max = SP_INIT - emu.min_sp
 
@@ -1072,8 +1239,11 @@ def run_all(bin_path: Path = DEFAULT_FW_BIN_PATH) -> Dict[str, Any]:
     if not bin_path.exists():
         raise FileNotFoundError(f"Firmware binary not found: {bin_path}")
 
+    candidate_elf = bin_path.parent / "reworkd.elf"
+    elf_path = candidate_elf if candidate_elf.exists() else DEFAULT_ELF_PATH
+
     fw_bytes = bin_path.read_bytes()
-    emu = Tmpm330Emulator(fw_bytes)
+    emu = Tmpm330Emulator(fw_bytes, elf_path=elf_path)
 
     scenarios = [
         ("T-EMU-01", "Reset & WDT Disable", test_emu_01_reset_wdt),

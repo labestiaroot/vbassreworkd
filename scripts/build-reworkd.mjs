@@ -655,8 +655,8 @@ function patchBinaryAndValidate(stockBuf, outDir, fwBuild) {
   const outBuf = Buffer.from(stockBuf);
   const patchLog = [];
 
-  // 1. Version header 0x01FC..0x01FD -> 0x0300 (v3.00 BE)
-  patchBytesChecked(outBuf, 0x01FC, '01 02', Buffer.from([0x03, 0x00]), 'version_header_v3_00_be', patchLog);
+  // 1. Version header 0x01FC..0x01FD -> 0x0200 (v2.00 BE)
+  patchBytesChecked(outBuf, 0x01FC, '01 02', Buffer.from([0x02, 0x00]), 'version_header_v2_00_be', patchLog);
 
   // 2. Downgrade Unlock 0x3800..0x3801: 0xE5 0xD9 -> 0x00 0xBF (nop)
   patchBytesChecked(outBuf, 0x3800, 'e5 d9', Buffer.from([0x00, 0xBF]), 'downgrade_unlock_nop', patchLog);
@@ -774,7 +774,7 @@ function runOptionalFskWav(outDir, outBinPath, outBinSha256, toolsDir, skipWav) 
   if (!encodeExe) {
     console.warn(
       '[NOTICE] volca_fw_encode not found in --tools-dir or PATH; skipping FSK .wav generation.\n' +
-      `         To encode manually: volca_fw_encode -n Bass -v 3.00 "${relFromRepo(outBinPath)}"`
+      `         To encode manually: volca_fw_encode -n Bass -v 2.00 "${relFromRepo(outBinPath)}"`
     );
     return { skipped: false, generated: false, roundTripMatch: null };
   }
@@ -789,7 +789,7 @@ function runOptionalFskWav(outDir, outBinPath, outBinSha256, toolsDir, skipWav) 
 
   try {
     fs.copyFileSync(outBinPath, shortBin);
-    execFileSync(encodeExe, ['-n', 'Bass', '-v', '3.00', 'r.bin'], {
+    execFileSync(encodeExe, ['-n', 'Bass', '-v', '2.00', 'r.bin'], {
       cwd: rtTempDir,
       stdio: 'pipe'
     });
@@ -856,7 +856,7 @@ function main() {
     schemaVersion: '1.0.0',
     project: 'vbassreworkd',
     targetMcu: 'Toshiba TMPM330 (Cortex-M3 Thumb-2)',
-    version: '3.00',
+    version: '2.00',
     caveOrigin: '0x0000b800',
     caveMaxBytes: CAVE_MAX_BYTES,
     caveUsedBytes: fwBuild.caveUsedBytes,
