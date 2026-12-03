@@ -11,7 +11,7 @@
 
 ## Overview & Single Rolling Version (`v2.0`)
 
-`REWORKD v2.0` (**"Volca Bass mk2"**) is an open-source, clean-room custom firmware patcher for the **Korg Volca Bass** (Toshiba `TMPM330` ARM Cortex-M3 MCU + Cypress `PSoC 1` CapSense touch controller), built on top of the official **Korg `v1.02`** baseline (**BYO-ROM**: no Korg proprietary binaries or ROMs are included or redistributed).
+`REWORKD v2.0` (**"Volca Bass mk2"**) is an open-source, clean-room custom firmware patcher for the **Korg Volca Bass** (Toshiba `TMPM330` ARM Cortex-M3 MCU + Cypress `PSoC 1` CapSense touch controller), built on top of the official **Korg `v1.02`** baseline. The git source repository itself contains **zero Korg proprietary binaries** (clean-room source code and patcher only), while pre-built `.wav` FSK audio updaters are attached to [GitHub Releases](https://github.com/labestiaroot/vbassreworkd/releases/tag/v2.0) for convenience.
 
 **Single Rolling Version Policy:** **`v2.0`** ("Volca Bass mk2") is maintained as a **single rolling version** (binary header **`2.00`** / `0x0200` BE at `0x01FC..0x01FD`). Rather than incrementing major version numbers across incremental fixes, this release stays on **`v2.0`** and receives continuous bugfixes and refinements as live hardware testing progresses.
 
@@ -51,15 +51,33 @@ See [`EMULATION-REPORT.md`](./EMULATION-REPORT.md) for the complete technical te
 
 ---
 
-## Quickstart (BYO-ROM Build)
+## Quickstart
 
-### Prerequisites
+### Option A: Download Ready-to-Flash `.wav` (Easiest)
+
+1. Download **`volca_bass_reworkd_v2.0.wav`** and **`SHA256SUMS.txt`** from the [`v2.0` GitHub Release](https://github.com/labestiaroot/vbassreworkd/releases/tag/v2.0).
+2. Verify the SHA-256 checksum against `SHA256SUMS.txt` before flashing:
+
+```bash
+# Linux / macOS
+sha256sum -c SHA256SUMS.txt --ignore-missing
+
+# Windows PowerShell
+Get-FileHash .\volca_bass_reworkd_v2.0.wav -Algorithm SHA256
+```
+
+3. Hold **`FUNC` + `PLAY`** while powering **ON** your Volca Bass until the display reads **`"UPdt"`**, then play `volca_bass_reworkd_v2.0.wav` directly into **`SYNC IN`** (`75%–85%` volume, no EQ/notifications — **never** through speakers or headphones).
+4. Follow the full flashing, `POWER + REC` verification (`2.00` / `P0.08`), and stock `v1.02` downgrade instructions in [`FLASHING.md`](./FLASHING.md).
+
+### Option B: Build From Source (BYO-ROM)
+
+#### Prerequisites
 - **Node.js `>= 20.0.0`**
 - **Zig `0.17.1+`** (provides the freestanding ARM Cortex-M3 Thumb-2 compiler, linker, and host C11 compiler)
 - **Official Korg Volca Bass `v1.02` firmware** (`.bin` or `.wav` downloaded by you from Korg Support)
 - *(Optional)* `volca_fw_encode` / `volca_fw_decode` binaries in `PATH` or `--tools-dir` to generate and verify the FSK `.wav` audio updater (`volca_fw_encode -n Bass -v 2.00`)
 
-### 1. Build `REWORKD v2.0`
+#### 1. Build `REWORKD v2.0`
 
 ```bash
 node scripts/build-reworkd.mjs --input path/to/volcabass_sys_0102.bin
@@ -76,7 +94,7 @@ Outputs are written to `build/`:
 - `build/volca_bass_reworkd.wav` (FSK audio file for `SYNC IN`, encoded with `-n Bass -v 2.00` when `volca_fw_encode` is available)
 - `build/reworkd-build-receipt.json` and `build/reworkd-patch-manifest.json`
 
-### 2. Run Verification Suites
+#### 2. Run Verification Suites
 
 ```bash
 npm test
@@ -89,9 +107,9 @@ python tests/test_cortex_m3_unicorn.py --json
 
 | Document | Purpose |
 | :--- | :--- |
-| [`DISCLAIMER.md`](./DISCLAIMER.md) | Full legal disclaimer, bricking risk warning, and BYO-ROM policy (**EN + ES**) |
+| [`DISCLAIMER.md`](./DISCLAIMER.md) | Full legal disclaimer, bricking risk warning, and zero-binary git / release asset policy (**EN + ES**) |
 | [`USAGE.md`](./USAGE.md) | User guide: Global Menu Steps `1..16`, 7 Voice Modes, `Poly3` touch tips, Arpeggiator, Dual ADSR, LFO 2.0, and 3 quick recipes |
-| [`FLASHING.md`](./FLASHING.md) | Step-by-step build, FSK audio flashing (`SYNC IN`), `POWER + REC` verification (`2.00` / `P0.08`), and downgrade to stock `v1.02` |
+| [`FLASHING.md`](./FLASHING.md) | Release `.wav` flashing, BYO-ROM source build, FSK audio flashing (`SYNC IN`), `POWER + REC` verification (`2.00` / `P0.08`), and downgrade to stock `v1.02` |
 | [`MIDI-MAP.md`](./MIDI-MAP.md) | Complete 1:1 reference for all 48 `REWORKD` CCs, stock CCs, Program Change `0..15`, and `GLOB` bits `8..15` |
 | [`EMULATION-REPORT.md`](./EMULATION-REPORT.md) | Live hardware vs. emulator verification matrix, live-discovered fixes, `zig 0.17.1` budgets, Unicorn `T-EMU-01..08`, and Host `6/6` results |
 | [`LICENSE`](./LICENSE) | MIT License with explicit hardware damage/bricking exclusion |
