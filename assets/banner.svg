@@ -1,0 +1,171 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" role="img" aria-label="REWORKD v2.0 — Volca Bass mk2 Open-Source Custom Firmware">
+  <defs>
+    <linearGradient id="chassisGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#17191D"/>
+      <stop offset="55%" stop-color="#111214"/>
+      <stop offset="100%" stop-color="#0B0C0E"/>
+    </linearGradient>
+    <linearGradient id="goldAccent" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#D4A843"/>
+      <stop offset="100%" stop-color="#FFB020"/>
+    </linearGradient>
+    <linearGradient id="bezelGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#0A0B0D"/>
+      <stop offset="100%" stop-color="#050607"/>
+    </linearGradient>
+    <filter id="ledGlow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="3.2" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <filter id="miniLedGlow" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="2.2" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <clipPath id="cardClip">
+      <rect x="8" y="8" width="1184" height="304" rx="20"/>
+    </clipPath>
+  </defs>
+
+  <!-- Matte Black Volca Chassis Card -->
+  <rect x="8" y="8" width="1184" height="304" rx="20" fill="url(#chassisGrad)" stroke="#2A2C32" stroke-width="2"/>
+
+  <!-- Subtle Analog Sawtooth & Resonant Filter Curves -->
+  <g clip-path="url(#cardClip)">
+    <path d="M 380 230 L 470 120 L 470 230 L 560 120 L 560 230 L 650 120 L 650 230 L 740 120 L 740 230 L 830 120 L 830 230"
+          fill="none" stroke="#D4A843" stroke-width="1.5" stroke-opacity="0.09" stroke-linejoin="round"/>
+    <path d="M 300 245 C 440 245, 540 190, 620 115 C 655 82, 685 82, 715 145 C 755 228, 825 245, 1180 245"
+          fill="none" stroke="#FFB020" stroke-width="2" stroke-opacity="0.10"/>
+    <path d="M 320 258 C 470 258, 565 210, 640 140 C 670 112, 695 115, 730 175 C 770 242, 850 258, 1180 258"
+          fill="none" stroke="#D4A843" stroke-width="1.2" stroke-opacity="0.07"/>
+    <!-- Subtle Top Gold Hairline -->
+    <rect x="56" y="30" width="72" height="2" rx="1" fill="url(#goldAccent)" opacity="0.85"/>
+  </g>
+
+  <!-- Left Hero Typography -->
+  <text x="56" y="56" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" letter-spacing="2.2" fill="#D4A843">
+    OPEN-SOURCE CUSTOM FIRMWARE · KORG VOLCA BASS
+  </text>
+
+  <text x="56" y="114" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="48" font-weight="800" letter-spacing="-0.8" fill="#F5F5F7">
+    VOLCA BASS
+  </text>
+
+  <text x="56" y="168" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="48" font-weight="800" letter-spacing="-0.6" fill="url(#goldAccent)">
+    REWORKD v2.0
+  </text>
+
+  <text x="56" y="206" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="19" font-weight="500" fill="#B8BDC7">
+    "Volca Bass mk2" — 3 Analog VCOs, Unlocked.
+  </text>
+
+  <!-- Right 7-Segment LED Bezel & VCO Status LEDs -->
+  <g transform="translate(824, 36)">
+    <rect x="0" y="0" width="320" height="184" rx="14" fill="url(#bezelGrad)" stroke="#2E313A" stroke-width="1.5"/>
+    <rect x="8" y="8" width="304" height="168" rx="10" fill="#07080A" stroke="#191B20" stroke-width="1"/>
+
+    <text x="24" y="29" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="700" letter-spacing="1.8" fill="#6D7380">
+      FW STATUS
+    </text>
+    <text x="296" y="29" text-anchor="end" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10.5" font-weight="700" letter-spacing="1.4" fill="#D4A843">
+      SYNC IN
+    </text>
+
+    <!-- 7-Segment Digit 1: "2" at (52, 46) -->
+    <g transform="translate(52, 46)">
+      <!-- Unlit ghost segments -->
+      <path d="M 10 0 L 42 0 L 38 7 L 14 7 Z" fill="#1E1011"/>
+      <path d="M 46 4 L 46 36 L 39 32 L 39 10 Z" fill="#1E1011"/>
+      <path d="M 46 44 L 46 76 L 39 70 L 39 48 Z" fill="#1E1011"/>
+      <path d="M 10 80 L 42 80 L 38 73 L 14 73 Z" fill="#1E1011"/>
+      <path d="M 6 44 L 13 48 L 13 70 L 6 76 Z" fill="#1E1011"/>
+      <path d="M 6 4 L 13 10 L 13 32 L 6 36 Z" fill="#1E1011"/>
+      <path d="M 10 40 L 15 36 L 37 36 L 42 40 L 37 44 L 15 44 Z" fill="#1E1011"/>
+      <!-- Lit segments for "2" (a, b, g, e, d) -->
+      <g fill="#FF3B30" filter="url(#ledGlow)">
+        <path d="M 10 0 L 42 0 L 38 7 L 14 7 Z"/>
+        <path d="M 46 4 L 46 36 L 39 32 L 39 10 Z"/>
+        <path d="M 10 40 L 15 36 L 37 36 L 42 40 L 37 44 L 15 44 Z"/>
+        <path d="M 6 44 L 13 48 L 13 70 L 6 76 Z"/>
+        <path d="M 10 80 L 42 80 L 38 73 L 14 73 Z"/>
+      </g>
+    </g>
+
+    <!-- Decimal Point "." -->
+    <circle cx="114" cy="121" r="5" fill="#FF3B30" filter="url(#ledGlow)"/>
+
+    <!-- 7-Segment Digit 2: "0" at (130, 46) -->
+    <g transform="translate(130, 46)">
+      <path d="M 10 40 L 15 36 L 37 36 L 42 40 L 37 44 L 15 44 Z" fill="#1E1011"/>
+      <g fill="#FF3B30" filter="url(#ledGlow)">
+        <path d="M 10 0 L 42 0 L 38 7 L 14 7 Z"/>
+        <path d="M 46 4 L 46 36 L 39 32 L 39 10 Z"/>
+        <path d="M 46 44 L 46 76 L 39 70 L 39 48 Z"/>
+        <path d="M 10 80 L 42 80 L 38 73 L 14 73 Z"/>
+        <path d="M 6 44 L 13 48 L 13 70 L 6 76 Z"/>
+        <path d="M 6 4 L 13 10 L 13 32 L 6 36 Z"/>
+      </g>
+    </g>
+
+    <!-- 7-Segment Digit 3: "0" at (204, 46) -->
+    <g transform="translate(204, 46)">
+      <path d="M 10 40 L 15 36 L 37 36 L 42 40 L 37 44 L 15 44 Z" fill="#1E1011"/>
+      <g fill="#FF3B30" filter="url(#ledGlow)">
+        <path d="M 10 0 L 42 0 L 38 7 L 14 7 Z"/>
+        <path d="M 46 4 L 46 36 L 39 32 L 39 10 Z"/>
+        <path d="M 46 44 L 46 76 L 39 70 L 39 48 Z"/>
+        <path d="M 10 80 L 42 80 L 38 73 L 14 73 Z"/>
+        <path d="M 6 44 L 13 48 L 13 70 L 6 76 Z"/>
+        <path d="M 6 4 L 13 10 L 13 32 L 6 36 Z"/>
+      </g>
+    </g>
+
+    <!-- 3 Mini VCO Indicator LEDs -->
+    <line x1="24" y1="142" x2="296" y2="142" stroke="#1D2027" stroke-width="1"/>
+
+    <g transform="translate(56, 159)">
+      <circle cx="0" cy="0" r="4.5" fill="#FF3B30" filter="url(#miniLedGlow)"/>
+      <text x="12" y="4" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" letter-spacing="0.8" fill="#D2D6DF">VCO 1</text>
+    </g>
+    <g transform="translate(142, 159)">
+      <circle cx="0" cy="0" r="4.5" fill="#FFB020" filter="url(#miniLedGlow)"/>
+      <text x="12" y="4" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" letter-spacing="0.8" fill="#D2D6DF">VCO 2</text>
+    </g>
+    <g transform="translate(228, 159)">
+      <circle cx="0" cy="0" r="4.5" fill="#FF3B30" filter="url(#miniLedGlow)"/>
+      <text x="12" y="4" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" letter-spacing="0.8" fill="#D2D6DF">VCO 3</text>
+    </g>
+  </g>
+
+  <!-- Bottom Feature Pill Strip -->
+  <g font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" text-anchor="middle">
+    <!-- Pill 1 -->
+    <rect x="56" y="246" width="172" height="34" rx="17" fill="#1B1D23" stroke="#343844" stroke-width="1.2"/>
+    <text x="142" y="268" fill="#ECEEF2">3-Voice Paraphonic</text>
+
+    <!-- Pill 2 -->
+    <rect x="264" y="246" width="220" height="34" rx="17" fill="#1B1D23" stroke="#343844" stroke-width="1.2"/>
+    <text x="374" y="268" fill="#ECEEF2">Arpeggiator + Arp-Rec-16</text>
+
+    <!-- Pill 3 -->
+    <rect x="520" y="246" width="112" height="34" rx="17" fill="#1B1D23" stroke="#343844" stroke-width="1.2"/>
+    <text x="576" y="268" fill="#ECEEF2">3-Ch MIDI</text>
+
+    <!-- Pill 4 -->
+    <rect x="668" y="246" width="116" height="34" rx="17" fill="#1B1D23" stroke="#343844" stroke-width="1.2"/>
+    <text x="726" y="268" fill="#ECEEF2">Dual ADSR</text>
+
+    <!-- Pill 5 -->
+    <rect x="820" y="246" width="100" height="34" rx="17" fill="#1B1D23" stroke="#343844" stroke-width="1.2"/>
+    <text x="870" y="268" fill="#ECEEF2">LFO 2.0</text>
+
+    <!-- Pill 6 -->
+    <rect x="956" y="246" width="188" height="34" rx="17" fill="#1D1A12" stroke="#D4A843" stroke-width="1.2"/>
+    <text x="1050" y="268" fill="#F2C864">Reversible to v1.02</text>
+  </g>
+</svg>
