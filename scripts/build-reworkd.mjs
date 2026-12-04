@@ -697,7 +697,8 @@ function patchBinaryAndValidate(stockBuf, outDir, fwBuild) {
     { addr: 0x53B8, expected: 'ff f7 aa fc', slot: 11, link: true,  label: 'tramp_vco_assign_0x53b8' },
     { addr: 0x53D4, expected: 'fe f7 9e ff', slot: 12, link: true,  label: 'tramp_eg_note_on_0x53d4' },
     { addr: 0x1A50, expected: '06 f0 82 f9', slot: 13, link: true,  label: 'tramp_touch_key_0x1a50' },
-    { addr: 0xA2D8, expected: '00 19 10 60', slot: 14, link: true,  label: 'tramp_dsp_isr_fast_0xa2d8' }
+    { addr: 0xA2D8, expected: '00 19 10 60', slot: 14, link: true,  label: 'tramp_dsp_isr_fast_0xa2d8' },
+    { addr: 0x1AA8, expected: '06 f0 0e f8', slot: 15, link: true,  label: 'tramp_panel_button_0x1aa8' }
   ];
 
   for (const t of trampolines) {

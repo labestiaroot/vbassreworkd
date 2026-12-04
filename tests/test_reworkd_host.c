@@ -799,6 +799,157 @@ static void test_midi_clamp7_and_sysex_qa_guard(void) {
     assert(ctx.midi_tx_count == 0u);
 }
 
+static void test_latch_on_play_arp_rec_16_and_bughunt_guards(void) {
+    reworkd_sim_ctx_t ctx;
+    reworkd_sram_t *s;
+    uint16_t tick;
+
+    /* 1. Latch-on-Play (seq_playing guard) */
+    reworkd_sim_init(&ctx, 0u);
+    s = reworkd_sim_get_sram();
+    reworkd_sim_midi_cc(0u, REWORKD_CC_ARP_ENABLE, 127u);
+    reworkd_sim_midi_cc(0u, REWORKD_CC_ARP_LATCH, 127u);
+
+    ctx.seq_playing = 0u;
+    reworkd_arp_note_on(48u, 100u);
+    assert(s->arp_count == 1u);
+    reworkd_arp_note_off(48u);
+    assert(s->arp_count == 0u);
+    assert((s->arp_div & REWORKD_ARP_LATCHED_HOLD_BIT) == 0u);
+
+    ctx.seq_playing = 1u;
+    reworkd_arp_note_on(48u, 100u);
+    reworkd_arp_note_on(52u, 100u);
+    reworkd_arp_note_off(48u);
+    reworkd_arp_note_off(52u);
+    assert(s->arp_count == 2u);
+    assert((s->arp_div & REWORKD_ARP_LATCHED_HOLD_BIT) != 0u);
+
+    ctx.seq_playing = 0u;
+    reworkd_arp_ppqn_tick();
+    assert(s->arp_count == 0u);
+    assert((s->arp_div & REWORKD_ARP_LATCHED_HOLD_BIT) == 0u);
+
+    /* 2. reworkd_arp_toggle_latch_ui() */
+    reworkd_sim_init(&ctx, 0u);
+    s = reworkd_sim_get_sram();
+    reworkd_sim_midi_cc(0u, REWORKD_CC_ARP_ENABLE, 127u);
+    assert((s->arp_cfg & REWORKD_ARP_CFG_LATCH) == 0u);
+
+    reworkd_arp_toggle_latch_ui();
+    assert((s->arp_cfg & REWORKD_ARP_CFG_LATCH) != 0u);
+    assert(strcmp(ctx.last_7seg, "Ltc1") == 0);
+
+    ctx.seq_playing = 1u;
+    reworkd_arp_note_on(60u, 100u);
+    reworkd_arp_note_off(60u);
+    assert(s->arp_count == 1u);
+    assert(((s->ext_status & REWORKD_EXT_HELD_MASK) >> REWORKD_EXT_HELD_SHIFT) == 0u);
+
+    reworkd_arp_toggle_latch_ui();
+    assert((s->arp_cfg & REWORKD_ARP_CFG_LATCH) == 0u);
+    assert(strcmp(ctx.last_7seg, "Ltc0") == 0);
+    assert(s->arp_count == 0u);
+
+    /* 3. Arp-Rec-16 (Auto-start + 16-step auto-disarm + flush) */
+    reworkd_sim_init(&ctx, 0u);
+    s = reworkd_sim_get_sram();
+    ctx.seq_playing = 0u;
+    ctx.seq_rec_armed = 1u;
+    ctx.touch_octave = 2u;
+    ctx.ui_mode = 0x00u;
+    reworkd_sim_midi_cc(0u, REWORKD_CC_ARP_ENABLE, 127u);
+    reworkd_sim_midi_cc(0u, REWORKD_CC_ARP_MODE, 0u);
+    reworkd_sim_midi_cc(0u, REWORKD_CC_ARP_DIV, 64u); /* 6 PPQN ticks/step */
+    assert(reworkd_arp_step_ticks_for_current() == 6u);
+
+    assert(reworkd_sim_touch_update(0x0001u) == 1u);
+    assert(ctx.seq_playing == 1u);
+    assert(ctx.seq_play_start_count == 1u);
+    assert(ctx.seq_rec_armed == 1u);
+    assert((s->glob_pending & REWORKD_PEND_ARP_REC_ACTIVE) != 0u);
+    assert(((s->arp_dir_oct & REWORKD_ARP_REC_STEPS_MASK) >> REWORKD_ARP_REC_STEPS_SHIFT) == 1u);
+
+    for (tick = 0u; tick < 84u; ++tick) {
+        reworkd_arp_ppqn_tick();
+    }
+    assert(ctx.seq_rec_armed == 1u);
+    assert(ctx.seq_rec_stop_count == 0u);
+    assert(((s->arp_dir_oct & REWORKD_ARP_REC_STEPS_MASK) >> REWORKD_ARP_REC_STEPS_SHIFT) == 15u);
+
+    for (tick = 0u; tick < 6u; ++tick) {
+        reworkd_arp_ppqn_tick();
+    }
+    assert(ctx.seq_rec_armed == 0u);
+    assert(ctx.seq_rec_stop_count == 1u);
+    assert((s->glob_pending & REWORKD_PEND_ARP_REC_ACTIVE) == 0u);
+    assert((s->arp_dir_oct & REWORKD_ARP_REC_STEPS_MASK) == 0u);
+    assert(s->arp_count == 0u);
+
+    /* Early manual disarm at step 5 clears REWORKD_PEND_ARP_REC_ACTIVE + step counter */
+    reworkd_sim_init(&ctx, 0u);
+    s = reworkd_sim_get_sram();
+    ctx.seq_playing = 0u;
+    ctx.seq_rec_armed = 1u;
+    ctx.touch_octave = 2u;
+    ctx.ui_mode = 0x00u;
+    reworkd_sim_midi_cc(0u, REWORKD_CC_ARP_ENABLE, 127u);
+    reworkd_sim_midi_cc(0u, REWORKD_CC_ARP_MODE, 0u);
+    reworkd_sim_midi_cc(0u, REWORKD_CC_ARP_DIV, 64u);
+    assert(reworkd_sim_touch_update(0x0001u) == 1u);
+    for (tick = 0u; tick < 24u; ++tick) {
+        reworkd_arp_ppqn_tick();
+    }
+    assert(((s->arp_dir_oct & REWORKD_ARP_REC_STEPS_MASK) >> REWORKD_ARP_REC_STEPS_SHIFT) == 5u);
+    ctx.seq_rec_armed = 0u;
+    reworkd_arp_ppqn_tick();
+    assert((s->glob_pending & REWORKD_PEND_ARP_REC_ACTIVE) == 0u);
+    assert((s->arp_dir_oct & REWORKD_ARP_REC_STEPS_MASK) == 0u);
+
+    /* 4. BugHunt #2 (Live OCTAVE shift while holding key) */
+    reworkd_sim_init(&ctx, 0u);
+    s = reworkd_sim_get_sram();
+    ctx.seq_playing = 1u;
+    ctx.ui_mode = 0x00u;
+    ctx.touch_octave = 2u;
+    reworkd_sim_midi_cc(0u, REWORKD_CC_ARP_ENABLE, 127u);
+    assert(reworkd_sim_touch_update(0x0001u) == 1u);
+    assert(s->arp_count == 1u && s->arp_notes[0] == 45u);
+
+    ctx.touch_octave = 3u;
+    assert(reworkd_sim_touch_update(0x0011u) == 1u);
+    assert(s->arp_count == 2u);
+    assert(s->arp_sorted[0] == 57u && s->arp_sorted[1] == 61u);
+    assert(reworkd_sim_touch_update(0x0000u) == 1u);
+    assert(s->arp_count == 0u);
+
+    /* Same live octave shift check in VB_VOICE_POLY3 (Arp OFF) */
+    reworkd_sim_init(&ctx, 0u);
+    s = reworkd_sim_get_sram();
+    ctx.ui_mode = 0x00u;
+    ctx.touch_octave = 2u;
+    reworkd_sim_midi_cc(0u, REWORKD_CC_ARP_ENABLE, 0u);
+    reworkd_sim_midi_cc(0u, REWORKD_CC_VOICE_MODE, 30u);
+    assert(reworkd_sim_touch_update(0x0001u) == 1u);
+    assert(s->vco_notes[0] == 45u);
+    ctx.touch_octave = 3u;
+    assert(reworkd_sim_touch_update(0x0011u) == 1u);
+    assert(s->vco_notes[0] == REWORKD_NOTE_NONE &&
+           s->vco_notes[1] == 57u &&
+           s->vco_notes[2] == 61u);
+    assert(reworkd_sim_touch_update(0x0000u) == 1u);
+    assert(s->vco_notes[0] == REWORKD_NOTE_NONE &&
+           s->vco_notes[1] == REWORKD_NOTE_NONE &&
+           s->vco_notes[2] == REWORKD_NOTE_NONE);
+
+    /* 5. BugHunt #3 (STEP REC ui_mode == 0x27 passthrough) */
+    reworkd_sim_midi_cc(0u, REWORKD_CC_ARP_ENABLE, 127u);
+    assert(reworkd_touch_arp_ingest(0x0001u, 0x0000u, 0x27u) == 0u);
+    reworkd_sim_midi_cc(0u, REWORKD_CC_ARP_ENABLE, 0u);
+    reworkd_sim_midi_cc(0u, REWORKD_CC_VOICE_MODE, 30u);
+    assert(reworkd_touch_arp_ingest(0x0001u, 0x0000u, 0x27u) == 0u);
+}
+
 int main(void) {
     test_sram_layout_and_init();
     test_stress_zero_stuck_notes_and_voice_modes();
@@ -806,10 +957,11 @@ int main(void) {
     test_arpeggiator_full_engine();
     test_livesp16_modulation_and_v201_parity();
     test_midi_clamp7_and_sysex_qa_guard();
+    test_latch_on_play_arp_rec_16_and_bughunt_guards();
     if (g_failures != 0) {
         fprintf(stderr, "REWORKD firmware C11 host emulation suite FAILED (%d failures)\n", g_failures);
         return 1;
     }
-    printf("REWORKD firmware C11 host emulation suite PASSED (6/6 suites)\n");
+    printf("REWORKD firmware C11 host emulation suite PASSED (7/7 suites)\n");
     return 0;
 }

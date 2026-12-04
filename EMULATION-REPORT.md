@@ -2,7 +2,7 @@
 
 > [!IMPORTANT]
 > **Current Status: `FIRST LIVE HARDWARE TESTED (BETA / WIP)`.**
-> Core flashing, `POWER + REC` verification (`2.00` / `P0.08`), Global Menu (`Steps 1..16`), sequencer playback, the 16-key capacitive touch strip, the built-in Arpeggiator, and `Poly3` touch play have been **verified live on a physical Korg Volca Bass**. External MIDI DIN IN/OUT and extended MIDI synthesis/clock features are **verified in C11 host simulation and ARM Cortex-M3 emulation** and remain **Pending Live MIDI Test**.
+> Core flashing, `POWER + REC` verification (`2.00` / `P0.08`), Global Menu (`Steps 1..16`), sequencer playback, the 16-key capacitive touch strip (including Touch BugHunt anti-stuck & `STEP REC` passthrough hardening), the built-in Arpeggiator (**Latch-on-Play**, **`HOLD REC + TAP PLAY`**, and **`Arp-Rec-16`**), and `Poly3` touch play have been **verified live on a physical Korg Volca Bass**. **External MIDI DIN IN / OUT has still NOT been tested on physical hardware** — all MIDI CCs, `Multi-3Ch`, `Program Change`, External `24 PPQN` Clock Sync, `MIDI TX Echo`, Split Dual ADSR, `LFO 2.0`, LFSR Drift via CC, and Step Velocity via CC remain verified in ARM Cortex-M3 emulation & C11 host tests only (**UNTESTED LIVE on hardware MIDI**).
 
 ---
 
@@ -12,10 +12,10 @@
 | :--- | :---: | :---: | :--- |
 | **FSK `SYNC IN` Flash & `POWER + REC` Check** | Physical Hardware | **VERIFIED LIVE** | `volca_fw_encode -n Bass -v 2.00` flashed via `SYNC IN`; `POWER + REC` displays `2.00` (`0x0200` BE) and intact `P0.08` (`PSoC 1`). |
 | **Boot, Front Panel, `FUNC + Power` & Sequencer** | Physical Hardware | **VERIFIED LIVE** | Normal boot, panel knobs/VCO selection, Global Menu `Steps 1..16` persistence, and internal sequencer playback. |
-| **16-Key Capacitive Touch Strip** | Physical Hardware | **VERIFIED LIVE** | Stable under live play after fixing the 80 kHz Timer B0 ISR livelock (pure-leaf Thumb-2 ASM fast path). |
-| **Built-in Arpeggiator (Touch Keyboard)** | Physical Hardware | **VERIFIED LIVE** | Live arpeggiator note ingestion and clock-synced playback from the 16-key touch panel. |
-| **`Poly3` Paraphonic Play (Touch Keyboard)** | Physical Hardware | **VERIFIED LIVE** | `ArPo` + `PLy1` 3-voice paraphonic chords on the touch strip after Single-Trigger VCO2/VCO3 physical audio-gate unmuting & VCO group preservation fixes. |
-| **External MIDI DIN IN/OUT & Extended CCs** | Unicorn + Host Sim | **Pending Live MIDI Test** | `CC 1, 14..26, 31, 46, 70..119`, `Multi-3Ch` (`Ch N / N+1 / N+2`), `Program Change 0..15`, External `24 PPQN` Clock Sync, `MIDI TX Echo`, Split Dual ADSR, `LFO 2.0`, LFSR Drift, Step Velocity (`CC 118`). |
+| **16-Key Capacitive Touch Strip & BugHunt Hardening** | Physical Hardware | **VERIFIED LIVE** | Stable at 80 kHz (pure-leaf Thumb-2 ASM ISR fast path); **`FUNC + pad` Race A/B anti-stuck guard** (`FUNC`/`MEMORY`/`STEP MODE` + `FUNC + 11` Sustain), **live `OCTAVE` shift anti-stuck guard**, and **native `STEP REC` (`FUNC + REC`, `ui_mode == 0x27`) 100% stock passthrough**. |
+| **Built-in Arpeggiator & `Arp-Rec-16` (Touch Keyboard)** | Physical Hardware | **VERIFIED LIVE** | Live arpeggiated touch play with **Latch-on-Play (`PLAY` required, auto-flushes on stop)**, **Live Panel Latch Toggle (`HOLD REC + TAP PLAY` -> `Ltc1`/`Ltc0`)**, and **`Arp-Rec-16`** (arm `REC` + play touch chord -> auto-start `PLAY`, record 16 exact Arp steps, auto-disarm `REC` + flush at Step 16). |
+| **`Poly3` Paraphonic Play (Touch Keyboard)** | Physical Hardware | **VERIFIED LIVE** | `ArPo` + `PLy1` 3-voice paraphonic chords on the touch strip with Single-Trigger VCO2/VCO3 audio-gate unmuting, VCO group preservation, and live `OCTAVE` shift anti-stuck release. |
+| **External MIDI DIN IN / OUT & Extended CCs** | Unicorn + Host Sim Only | **UNTESTED LIVE** | **NOT tested on physical hardware.** Verified in ARM Cortex-M3 emulation & C11 host tests only: all MIDI CCs (`CC 1, 14..26, 31, 46, 70..119`), `Multi-3Ch` (`Ch N / N+1 / N+2`), `Program Change 0..15`, External `24 PPQN` Clock Sync, `MIDI TX Echo`, Split Dual ADSR, `LFO 2.0`, LFSR Drift via CC, and Step Velocity via CC (`CC 118`). |
 
 ---
 
@@ -33,7 +33,12 @@ Real-hardware testing on a physical Volca Bass immediately surfaced two hardware
    - **Fix:**
      - In `reworkd_plat_eg_note_on` (`velocity == 0` Single-Trigger path), newly assigned VCO bits not already active in `eg[0x06]` now unmute their physical VCO audio gates via `0x00003F8C` and `0x00000E2E` (or set pending bits in `eg[0x3D]` when the EG pending mask is non-zero).
      - `reworkd_plat_trigger_vco_note_q8` temporarily enables the target VCO bit in `synth[0x0F]` and restores the user's front-panel VCO group mask afterward.
-     - `reworkd_c_touch_hook` intercepts Play/Note touch masks (`ui_mode == 0x00` or `0x27`) whenever Arp is On or a paraphonic mode such as `Poly3` is active.
+     - `reworkd_c_touch_hook` intercepts normal Play touch masks (`ui_mode == 0x00` only) whenever Arp is On or a paraphonic mode such as `Poly3` is active, while leaving `STEP REC` (`ui_mode == 0x27`) 100% untouched.
+
+3. **Touch BugHunt Hardening & Live Arp Panel Workflow (Zero Extra SRAM):**
+   - **`FUNC + pad` Race A/B Anti-Stuck Guard:** Pressing `FUNC`, `MEMORY`, or `STEP MODE` while holding a touch pad (intercepted at slot `15` panel button hook `0x00001AA8`), or lifting `FUNC` slightly before releasing a function pad such as `FUNC + 11` (`SUSTAIN`), cleanly releases active touch notes (`REWORKD_PEND_TOUCH_ACTIVE`) and sets `REWORKD_PEND_TOUCH_LOCKOUT` so returning to `ui_mode == 0x00` absorbs the resting pad without phantom triggers.
+   - **Live `OCTAVE` Shift Anti-Stuck Guard:** Tracks previous `touch_octave` in `REWORKD_PEND_TOUCH_OCT_MASK` (`glob_pending` bits `4..6`), releasing held notes at the old octave before sounding notes at the new octave.
+   - **`Latch-on-Play`, `HOLD REC + TAP PLAY` & `Arp-Rec-16`:** Latch holds notes only while `PLAY` is running and auto-flushes on `PLAY` stop; `HOLD REC + TAP PLAY` in `ui_mode == 0x00` reverts the initial `REC` toggle (`FUN_00006230`), suppresses `PLAY` transport toggling, and flips Arp Latch with `Ltc1`/`Ltc0` 7-segment feedback; `Arp-Rec-16` (`REWORKD_PEND_ARP_REC_ACTIVE` + `REWORKD_ARP_REC_STEPS_MASK` in `arp_dir_oct`) auto-starts `PLAY` from Step 1, records 16 Arp steps, and auto-disarms `REC` + flushes the Arp at Step 16—using **zero additional SRAM bytes** (`76 / 76 B`).
 
 ---
 
@@ -48,8 +53,9 @@ zig cc -target thumb-freestanding-eabi -mcpu=cortex_m3 -Os -std=c11 -Wall -Wextr
 | Metric | Measured Result | Budget / Constraint | Status |
 | :--- | :---: | :---: | :---: |
 | **Version Header (`0x01FC..0x01FD`)** | **`0x0200` (`2.00` BE)** | Rolling `v2.0` header | **PASS** |
-| **Code Cave Footprint (`0xB800..0xDFFF`)** | **`7,996 B`** | `<= 10,240 B` | **PASS** (`2,244 B` headroom) |
-| **REWORKD SRAM Footprint (`0x20001BB4..0x20001BFF`)** | **`76 B`** | Exact `76 B` | **PASS** (`_Static_assert` enforced) |
+| **Code Cave Footprint (`0xB800..0xDFFF`)** | **`8,792 B`** | `<= 10,240 B` | **PASS** (`1,448 B` free headroom) |
+| **REWORKD SRAM Footprint (`0x20001BB4..0x20001BFF`)** | **`76 B`** | Exact `76 B` (zero extra SRAM; reuses `arp_dir_oct` & `glob_pending` bitfields) | **PASS** (`_Static_assert` enforced) |
+| **Thumb-2 Patch Trampolines** | **`16` slots** | `0xB800..0xB83C` (includes slot `15` @ `0x00001AA8` panel button hook) | **PASS** |
 | **Patched ROM Size** | **`65,536 B`** | Exact `65,536 B` | **PASS** |
 | **Cypress `PSoC 1` Image (`0xE000..0xFFFF`)** | **Bit-exact intact** | SHA-256 `de7d3bdcf3965cc812f28e4545771031ca6d62ea7cf6b199e62d62e5204a703c` | **PASS** |
 | **Downgrade Unlock (`0x3800..0x3801`)** | **`0x00 0xBF` (`nop`)** | Bypass `<=` version lock | **PASS** |
@@ -62,7 +68,7 @@ zig cc -target thumb-freestanding-eabi -mcpu=cortex_m3 -Os -std=c11 -Wall -Wextr
 Using Unicorn Engine (`UC_ARCH_ARM`, `UC_MODE_THUMB | UC_MODE_MCLASS`), the compiled `65,536 B` patched binary executes real Thumb-2 machine instructions across **8 end-to-end scenarios (`T-EMU-01..T-EMU-08`)**, with strict read+exec protection on Main Flash (`0x0000..0xFFFF`) and write-trap monitoring on stock SRAM overlay (`0x20000000..0x200001FF`).
 
 **Run command:** `python tests/test_cortex_m3_unicorn.py --json`  
-**Overall result:** **`8/8 PASS`** | `min_sp=0x20001f40` | `max_isr_insns=36` (`<= 45` threshold) | `flashWrites=0` | `sramOverlayWrites=0`
+**Overall result:** **`8/8 PASS`** | `min_sp=0x20001f30` | `max_isr_insns=36` (`<= 45` threshold, `500`-cycle Timer B0 budget) | `flashWrites=0` | `sramOverlayWrites=0` | **`16` Thumb-2 trampolines** (including slot `15` @ `0x00001AA8`)
 
 | Scenario | Scope Verified | Key Observed Metrics | Result |
 | :--- | :--- | :--- | :---: |
@@ -71,16 +77,16 @@ Using Unicorn Engine (`UC_ARCH_ARM`, `UC_MODE_THUMB | UC_MODE_MCLASS`), the comp
 | **`T-EMU-03`** | MIDI CC Dispatch (`0x3AE8 -> 0x3BB6 -> 0x3BC8`) | `sramMagic=0x5257`, `voiceMode=1` (`Poly3`), `cutoffCc74=100`, `arpCfg=0x45`, panic `AllNotesOff=1` | **PASS** |
 | **`T-EMU-04`** | MIDI RX Ext (`0x1FE0`: `0xE0`/`0xC0`/`0xD0`) | Pitch bend passthrough intact, `PC 8` copied `256` preset bytes, Aftertouch `0xD0=91` -> `mod_wheel=91` | **PASS** |
 | **`T-EMU-05`** | Note-On/Off (`0x3BFA`/`0x3C18`) & Arp Clock (`0x2D34`) | `Unison` stock fallthrough, `Poly3` voice stealing `[36, 48, 60]`, `Multi-3Ch` `[36, 48, 60]`, Arp clock `[48, 52, 55]` | **PASS** |
-| **`T-EMU-06`** | Start/Stop, Tick, Touch Arp & Touch `Poly3`, Step TX, VCO/EG Hooks | `startStopVerified=true`, deferred Flash commit serviced, touch arp `[45, 47]`, touch `Poly3` `[45, 49, 52]` opens `eg[0x06]=0x07` while preserving `synth[0x0F]`, step TX `[0x90, 48, 99]`, `Maj7` `[48, 52, 59]`, EG vel `115` | **PASS** |
+| **`T-EMU-06`** | Start/Stop, Tick, Touch Arp/`Poly3`, BugHunt Guards, `HOLD REC + TAP PLAY`, `Arp-Rec-16`, Step TX, VCO/EG Hooks | `startStopVerified=true`, deferred Flash commit serviced, touch arp `[45, 47]`, touch `Poly3` `[45, 49, 52]` opens `eg[0x06]=0x07` while preserving `synth[0x0F]`, `STEP REC` (`0x27`) passthrough, `FUNC + 11` Race A/B lockout (`0` phantom notes), `HOLD REC + TAP PLAY` (`Ltc1`/`Ltc0`, stock non-interference), Latch-on-Play stop flush, `Arp-Rec-16` auto-start + 16-step auto-disarm & flush, step TX `[0x90, 48, 99]`, `Maj7` `[48, 52, 59]`, EG vel `115` | **PASS** |
 | **`T-EMU-07`** | Pure-Leaf ASM DSP PWM ISR (`0xA2D8 -> 0xB838`) | Uninit/Bypass (`0x500000`), Active `CC 74=100` (`0x740000`), Active + LFO (`0x7C0000`), **`max_isr_insns=36`** (`<= 45` threshold, `500`-cycle / `12.5 us` Timer B0 budget), `r1..r11` preserved (`regsIntact=true`) | **PASS** |
-| **`T-EMU-08`** | Hardware Flash / SRAM / Stack Protection | `flashWrites=0`, `sramOverlayWrites=0`, `min_sp=0x20001f40` (`192 B` max used, `704 B` above `0x20001C80` guard), negative PSoC write trap verified | **PASS** |
+| **`T-EMU-08`** | Hardware Flash / SRAM / Stack Protection | `flashWrites=0`, `sramOverlayWrites=0`, **`min_sp=0x20001f30`** (`208 B` max used, `688 B` above `0x20001C80` guard), negative PSoC write trap verified | **PASS** |
 
 ---
 
 ## 5. C11 Host Emulation Suite (`tests/run-host-tests.mjs`)
 
 **Run command:** `node tests/run-host-tests.mjs` (or `npm test`)  
-**Overall result:** **`6/6` suites PASS** + ARM Cortex-M3 Thumb-2 SRAM ABI check (`exact 76 B`, `zig 0.17.1`, `-Werror`).
+**Overall result:** **`7/7` suites PASS** + ARM Cortex-M3 Thumb-2 SRAM ABI check (`exact 76 B`, `zig 0.17.1`, `-std=c11 -Wall -Wextra -Werror -pedantic -Wvla`).
 
 Covered suites in [`tests/test_reworkd_host.c`](./tests/test_reworkd_host.c):
 1. `test_sram_layout_and_init` — `76 B` struct parity, magic `0x5257`, `0x80` cutoff bypass, LFSR `0xACE1` init.
@@ -89,6 +95,7 @@ Covered suites in [`tests/test_reworkd_host.c`](./tests/test_reworkd_host.c):
 4. `test_arpeggiator_full_engine` — `Up`, `Down`, `Up-Down`, `Order`, `Random`, `1..4` octaves, `24 PPQN` divisions, `Latch`, `Gate 5..100%`, `Swing 50..75%`, Touch 16-key + MIDI IN merge, `MIDI TX Echo`.
 5. `test_modulation_and_v201_parity` — Dual ADSR, `CC 74` clamping, Velocity-to-VCF Accent, LFO 2.0 (`CC 27..30`, `CC 1`), Per-VCO wave/mute/oct/drift, step velocity TX, `PC 0..15`.
 6. `test_midi_clamp7_and_sysex_qa_guard` — 7-bit clamping for corrupt `0x80..0xFF` bytes, zero collision with stock CCs, and SysEx guard ensuring no unintended state mutation.
+7. `test_latch_on_play_arp_rec_16_and_bughunt_guards` — Latch-on-Play (`seq_playing` guard & stop flush), `reworkd_arp_toggle_latch_ui()` (`Ltc1`/`Ltc0`), `Arp-Rec-16` (auto-start, 16-step auto-disarm + flush, early manual disarm), live `OCTAVE` shift anti-stuck release (Arp & `Poly3`), and native `STEP REC` (`ui_mode == 0x27`) passthrough.
 
 ---
 
@@ -98,11 +105,13 @@ Covered suites in [`tests/test_reworkd_host.c`](./tests/test_reworkd_host.c):
 - [x] **FSK `SYNC IN` Flash & `POWER + REC` Check:** Flashed `volca_bass_reworkd.wav` (`-n Bass -v 2.00`), verified `POWER + REC` alternates `2.00` and intact `P0.08`.
 - [x] **Boot, Front Panel, Global Menu `Steps 1..16` & Sequencer:** Verified normal boot, panel controls, `FUNC + Power` settings, and sequencer playback.
 - [x] **16-Key Capacitive Touch Strip:** Confirmed responsive touch scanning after 80 kHz pure-leaf ASM ISR hardening.
-- [x] **Built-in Arpeggiator (Touch Keyboard):** Verified live arpeggiated playback from the 16-key touch panel.
+- [x] **Built-in Arpeggiator, Latch-on-Play & `HOLD REC + TAP PLAY` (Touch Keyboard):** Verified live arpeggiated touch playback, Latch holding only while `PLAY` runs (auto-flushing on stop), and live panel Latch toggling (`Ltc1`/`Ltc0`) without toggling `PLAY`, leaving `REC` armed, or rebooting.
+- [x] **`Arp-Rec-16` (Arp -> 16-Step Internal Sequencer):** Verified arming `REC` + playing a touch chord auto-starts `PLAY` from Step 1, records 16 exact Arp steps, and auto-disarms `REC` + flushes the Arp at Step 16 for a clean loop.
+- [x] **Touch BugHunt Hardening:** Verified `FUNC + pad` Race A/B anti-stuck guard (including `FUNC + 11` Sustain), live `OCTAVE` shift anti-stuck release, and 100% stock passthrough in `STEP REC` (`FUNC + REC`, `ui_mode == 0x27`).
 - [x] **`Poly3` Touch Keyboard (`ArPo` + `PLy1`):** Verified 3-voice paraphonic chords on the touch strip with Single-Trigger physical VCO2/VCO3 audio-gate unmuting and VCO group preservation.
 
-### Remaining (`Pending Live MIDI Test`)
-- [ ] **External MIDI DIN IN/OUT & Extended CCs:** Test `CC 1, 14..26, 31, 46, 70..119`, `Multi-3Ch` (`Ch N / N+1 / N+2`), `Program Change 0..15`, and `MIDI TX Echo` (`CC 87` / Step 16 `CCt1`).
-- [ ] **External `24 PPQN` MIDI Clock & `SYNC IN` Jitter:** Verify tight sync across external `MIDI Clock 0xF8`, `Start 0xFA`, `Stop 0xFC`, and `SYNC IN`.
-- [ ] **Split Dual ADSR, `LFO 2.0`, LFSR Drift & Step Velocity (`CC 118`):** Audition real-world analog filter/VCA response and deferred Flash commit (`CC 118 = 127`) over DIN MIDI.
+### Remaining (`UNTESTED LIVE` — External Hardware MIDI NOT Yet Tested)
+- [ ] **External MIDI DIN IN / OUT & Extended CCs (`UNTESTED LIVE`):** Physical hardware MIDI DIN testing has **not yet been performed** for `CC 1, 14..26, 31, 46, 70..119`, `Multi-3Ch` (`Ch N / N+1 / N+2`), `Program Change 0..15`, and `MIDI TX Echo` (`CC 87` / Step 16 `CCt1`).
+- [ ] **External `24 PPQN` MIDI Clock & `SYNC IN` Jitter (`UNTESTED LIVE` on MIDI):** Verify tight sync across external `MIDI Clock 0xF8`, `Start 0xFA`, `Stop 0xFC`, and `SYNC IN`.
+- [ ] **Split Dual ADSR, `LFO 2.0`, LFSR Drift via CC & Step Velocity via CC (`UNTESTED LIVE`):** Audition real-world analog filter/VCA response and deferred Flash commit (`CC 118 = 127`) over physical DIN MIDI.
 - [ ] **Downgrade Cycle Check (`v2.0` -> `v1.02`):** Verify `SYNC IN` downgrade back to official Korg `v1.02` (`1.02` / `P0.08`) on a physical unit.

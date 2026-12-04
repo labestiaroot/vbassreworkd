@@ -34,6 +34,10 @@ typedef struct reworkd_sim_ctx {
     uint16_t              active_step_mask;
     uint16_t              prev_touch_mask;
     uint8_t               ui_mode;
+    uint8_t               seq_playing;
+    uint8_t               seq_rec_armed;
+    uint32_t              seq_play_start_count;
+    uint32_t              seq_rec_stop_count;
     uint32_t              flash_commit_count;
     uint32_t              all_notes_off_count;
     uint32_t              apo_reset_count;

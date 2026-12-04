@@ -41,6 +41,8 @@ extern "C" {
 #define REWORKD_ARP_CUR_OCT_SHIFT     1u
 #define REWORKD_ARP_CUR_OCT_MASK      0x06u
 #define REWORKD_ARP_GATE_HIGH_BIT     0x08u
+#define REWORKD_ARP_REC_STEPS_SHIFT   4u
+#define REWORKD_ARP_REC_STEPS_MASK    0xF0u
 
 /* lfo_cfg bit layout */
 #define REWORKD_LFO_WAVE_MASK         0x07u
@@ -52,6 +54,11 @@ extern "C" {
 /* glob_pending bit layout */
 #define REWORKD_PEND_FLASH_SAVE       0x01u
 #define REWORKD_PEND_GLOB_SYNC        0x02u
+#define REWORKD_PEND_ARP_REC_ACTIVE   0x04u
+#define REWORKD_PEND_TOUCH_LOCKOUT    0x08u
+#define REWORKD_PEND_TOUCH_OCT_SHIFT  4u
+#define REWORKD_PEND_TOUCH_OCT_MASK   0x70u
+#define REWORKD_PEND_TOUCH_ACTIVE     0x80u
 
 /* ext_status bit layout (uint32_t) */
 #define REWORKD_EXT_VEL_MASK          0x0000007Fu

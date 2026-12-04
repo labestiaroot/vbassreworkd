@@ -217,6 +217,7 @@ static REWORKD_ARP_SEC void reworkd_arp_fire_step(reworkd_sram_t *s) {
     uint8_t mode = (uint8_t)((s->arp_cfg & REWORKD_ARP_CFG_MODE_MASK) >> REWORKD_ARP_CFG_MODE_SHIFT);
     uint16_t total = (uint16_t)s->arp_count * (uint16_t)octaves;
     uint16_t cycle;
+    uint8_t rec_active_now = 0u;
     (void)oct_idx;
 
     if (note == REWORKD_NOTE_NONE) {
@@ -224,6 +225,14 @@ static REWORKD_ARP_SEC void reworkd_arp_fire_step(reworkd_sram_t *s) {
     }
     if (vel == 0u) {
         vel = 100u;
+    }
+
+    if (reworkd_plat_is_playing() != 0u && reworkd_plat_is_rec_armed() != 0u) {
+        if ((s->glob_pending & REWORKD_PEND_ARP_REC_ACTIVE) == 0u) {
+            s->glob_pending |= REWORKD_PEND_ARP_REC_ACTIVE;
+            s->arp_dir_oct &= (uint8_t)(~REWORKD_ARP_REC_STEPS_MASK);
+        }
+        rec_active_now = 1u;
     }
 
     reworkd_arp_emit_active_off(s);
@@ -270,6 +279,21 @@ static REWORKD_ARP_SEC void reworkd_arp_fire_step(reworkd_sram_t *s) {
         cycle = (total > 0u) ? total : 1u;
     }
     s->arp_step_idx = (uint8_t)(((uint16_t)s->arp_step_idx + 1u) % cycle);
+
+    if (rec_active_now != 0u) {
+        uint8_t done_steps = (uint8_t)(((s->arp_dir_oct & REWORKD_ARP_REC_STEPS_MASK) >>
+                                        REWORKD_ARP_REC_STEPS_SHIFT) + 1u);
+        if (done_steps >= 16u) {
+            s->glob_pending &= (uint8_t)(~REWORKD_PEND_ARP_REC_ACTIVE);
+            s->arp_dir_oct &= (uint8_t)(~REWORKD_ARP_REC_STEPS_MASK);
+            reworkd_plat_seq_transport(2u);
+            reworkd_arp_flush();
+        } else {
+            s->arp_dir_oct = (uint8_t)((s->arp_dir_oct & (uint8_t)(~REWORKD_ARP_REC_STEPS_MASK)) |
+                                       ((done_steps << REWORKD_ARP_REC_STEPS_SHIFT) &
+                                        REWORKD_ARP_REC_STEPS_MASK));
+        }
+    }
 }
 
 REWORKD_ARP_SEC void reworkd_arp_reset_on_start(void) {
@@ -411,7 +435,7 @@ REWORKD_ARP_SEC void reworkd_arp_note_off(uint8_t note) {
         reworkd_ext_set_held(s, held);
     }
 
-    if ((s->arp_cfg & REWORKD_ARP_CFG_LATCH) == 0u) {
+    if ((s->arp_cfg & REWORKD_ARP_CFG_LATCH) == 0u || reworkd_plat_is_playing() == 0u) {
         reworkd_arp_remove_note(s, note);
         if (s->arp_count == 0u) {
             reworkd_arp_emit_active_off(s);
@@ -434,6 +458,17 @@ REWORKD_ARP_SEC void reworkd_arp_ppqn_tick(void) {
     uint8_t elapsed;
 
     reworkd_init_lazy();
+
+    if ((s->glob_pending & REWORKD_PEND_ARP_REC_ACTIVE) != 0u &&
+        (reworkd_plat_is_playing() == 0u || reworkd_plat_is_rec_armed() == 0u)) {
+        s->glob_pending &= (uint8_t)(~REWORKD_PEND_ARP_REC_ACTIVE);
+        s->arp_dir_oct &= (uint8_t)(~REWORKD_ARP_REC_STEPS_MASK);
+    }
+    if ((s->arp_div & REWORKD_ARP_LATCHED_HOLD_BIT) != 0u &&
+        reworkd_plat_is_playing() == 0u) {
+        reworkd_arp_flush();
+        return;
+    }
 
     if (reworkd_arp_is_enabled() == 0u) {
         reworkd_arp_emit_active_off(s);
@@ -470,6 +505,16 @@ REWORKD_ARP_SEC void reworkd_arp_ppqn_tick(void) {
     if (s->arp_tick_rem == 0u) {
         reworkd_arp_fire_step(s);
     }
+}
+
+REWORKD_ARP_SEC void reworkd_arp_toggle_latch_ui(void) {
+    reworkd_sram_t *s = reworkd_sram_ptr();
+    reworkd_init_lazy();
+    s->arp_cfg ^= REWORKD_ARP_CFG_LATCH;
+    if ((s->arp_cfg & REWORKD_ARP_CFG_LATCH) == 0u && reworkd_ext_get_held(s) == 0u) {
+        reworkd_arp_flush();
+    }
+    reworkd_plat_display_7seg4(((s->arp_cfg & REWORKD_ARP_CFG_LATCH) != 0u) ? "Ltc1" : "Ltc0");
 }
 
 /* ------------------------------------------------------------------------- */
@@ -859,7 +904,7 @@ REWORKD_ARP_SEC uint8_t reworkd_vco_assign_hook(uint32_t vco_idx, uint32_t note_
 
 REWORKD_ARP_SEC uint8_t reworkd_touch_arp_ingest(uint16_t touch_mask, uint16_t prev_mask,
                                                  uint8_t ui_mode) {
-    const reworkd_sram_t *s = reworkd_sram_ptr();
+    reworkd_sram_t *s = reworkd_sram_ptr();
     uint8_t arp_on;
     uint8_t poly_touch;
     uint16_t pressed;
@@ -873,14 +918,41 @@ REWORKD_ARP_SEC uint8_t reworkd_touch_arp_ingest(uint16_t touch_mask, uint16_t p
     poly_touch = (uint8_t)(s->voice_mode != (uint8_t)VB_VOICE_UNISON &&
                            s->voice_mode != (uint8_t)VB_VOICE_MULTI_3CH);
 
-    /* Only intercept touch keyboard for arpeggiator/paraphonic in Play/Note modes (0x00 or 0x27) */
-    if ((arp_on == 0u && poly_touch == 0u) || (ui_mode != 0x00u && ui_mode != 0x27u)) {
+    /* Only intercept touch keyboard for arpeggiator/paraphonic in Play mode (0x00) */
+    if ((arp_on == 0u && poly_touch == 0u) || ui_mode != 0x00u) {
         return 0u;
     }
 
+    oct = (uint8_t)(reworkd_plat_get_touch_octave() & 0x07u);
+    {
+        uint8_t prev_oct = (uint8_t)((s->glob_pending & REWORKD_PEND_TOUCH_OCT_MASK) >>
+                                     REWORKD_PEND_TOUCH_OCT_SHIFT);
+        if (prev_mask != 0u && oct != prev_oct) {
+            uint8_t base_ch = reworkd_plat_get_base_channel();
+            for (k = 0u; k < 16u; ++k) {
+                uint16_t bit = (uint16_t)(1u << k);
+                if ((prev_mask & bit) != 0u) {
+                    uint8_t old_note = reworkd_clamp_note_i32(21 + ((int32_t)prev_oct * 12) + (int32_t)k);
+                    if (arp_on != 0u) {
+                        reworkd_arp_note_off(old_note);
+                    } else {
+                        reworkd_voice_note_off(base_ch, old_note);
+                    }
+                }
+            }
+            prev_mask = 0u;
+        }
+    }
+    s->glob_pending = (uint8_t)((s->glob_pending & (uint8_t)(~REWORKD_PEND_TOUCH_OCT_MASK)) |
+                                ((oct << REWORKD_PEND_TOUCH_OCT_SHIFT) & REWORKD_PEND_TOUCH_OCT_MASK));
+
     pressed = (uint16_t)(touch_mask & (uint16_t)(~prev_mask));
     released = (uint16_t)(prev_mask & (uint16_t)(~touch_mask));
-    oct = reworkd_plat_get_touch_octave();
+
+    if (arp_on != 0u && pressed != 0u &&
+        reworkd_plat_is_playing() == 0u && reworkd_plat_is_rec_armed() != 0u) {
+        reworkd_plat_seq_transport(1u);
+    }
 
     if (arp_on != 0u) {
         for (k = 0u; k < 16u; ++k) {
@@ -911,6 +983,11 @@ REWORKD_ARP_SEC uint8_t reworkd_touch_arp_ingest(uint16_t touch_mask, uint16_t p
         }
     }
 
+    if (touch_mask != 0u) {
+        s->glob_pending |= REWORKD_PEND_TOUCH_ACTIVE;
+    } else {
+        s->glob_pending &= (uint8_t)(~REWORKD_PEND_TOUCH_ACTIVE);
+    }
     reworkd_plat_reset_apo();
     return 1u;
 }

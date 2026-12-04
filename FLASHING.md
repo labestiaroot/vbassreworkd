@@ -3,7 +3,7 @@
 > [!CAUTION]
 > **BETA / WIP (`FIRST LIVE HARDWARE TESTED`) — NO WARRANTY — FLASH AT YOUR OWN RISK.**
 >
-> `REWORKD v2.0` ("**Volca Bass mk2**") is a **single rolling version** (`2.00` / `0x0200` BE header) undergoing live hardware testing. FSK flashing (`SYNC IN`), `POWER + REC` verification (`2.00` / `P0.08`), Global Menu, sequencer playback, touch keyboard, Arpeggiator, and touch `Poly3` have been verified on a physical unit, while external MIDI workflows remain **Pending Live MIDI Test**. Ensure you understand the risks in [`DISCLAIMER.md`](./DISCLAIMER.md) before proceeding.
+> `REWORKD v2.0` ("**Volca Bass mk2**") is a **single rolling version** (`2.00` / `0x0200` BE header) undergoing live hardware testing. FSK flashing (`SYNC IN`), `POWER + REC` verification (`2.00` / `P0.08`), Global Menu, sequencer playback, touch keyboard (with Touch BugHunt hardening), Arpeggiator (`Latch-on-Play`, `HOLD REC + TAP PLAY`, `Arp-Rec-16`), and touch `Poly3` have been verified on a physical unit, while **external MIDI DIN IN / OUT has still NOT been tested on physical hardware (`UNTESTED LIVE`)**. Ensure you understand the risks in [`DISCLAIMER.md`](./DISCLAIMER.md) before proceeding.
 >
 > **NEVER play `volca_bass_reworkd.wav` or `volcabass_sys_0102.wav` through speakers, studio monitors, or headphones!** The FSK update audio uses high-amplitude pulses that can destroy transducers or injure your hearing. Connect your audio interface/line-out directly to the Volca Bass **`SYNC IN`** jack before starting playback.
 
@@ -59,8 +59,8 @@ volca_fw_encode -n Bass -v 2.00 build/volca_bass_reworkd.bin
 Before writing outputs to `build/`, the build pipeline enforces:
 - Valid Korg `KORG` header and device ID (`0xFF002FB2`) on the `65,536 B` baseline `v1.02` image
 - Version header at `0x01FC..0x01FD` patched from `0x0102` (`1.02`) to **`0x0200`** (`2.00` BE)
-- Code cave usage strictly within `0xB800..0xDFFF` (`7,996 / 10,240 B`, `2,244 B` headroom)
-- Exact `76 B` SRAM overlay at `0x20001BB4..0x20001BFF`
+- Code cave usage strictly within `0xB800..0xDFFF` (`8,792 / 10,240 B`, `1,448 B` free headroom)
+- Exact `76 B` SRAM overlay at `0x20001BB4..0x20001BFF` (zero extra SRAM bytes)
 - Bit-exact SHA-256 preservation of the Cypress `PSoC 1` sub-MCU region (`0xE000..0xFFFF`)
 - `0x3800..0x3801` patched to `0x00 0xBF` (`nop`) to guarantee downgrade capability
 - Bit-exact SHA-256 round-trip match (`roundTripMatch: true`) when `volca_fw_encode -n Bass -v 2.00` and `volca_fw_decode` are present

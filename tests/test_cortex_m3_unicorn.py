@@ -87,6 +87,7 @@ REWORKD_SRAM_MAGIC = 0x5257
 REWORKD_NOTE_NONE = 0xFF
 
 # Stock RAM Anchors
+RAM_PANEL_STATE = 0x20000360
 RAM_UART_PARSER = 0x20000410
 RAM_CLOCK_ENGINE = 0x20000450
 RAM_MIDI_TX_EN = 0x20000790
@@ -494,6 +495,29 @@ class Tmpm330Emulator:
             self._record_callee("FUN_00007534", 0x7534, arg=arg)
             self._simulate_bx_lr()
 
+        # FUN_00002fb4() -> start sequencer playback
+        def h_2fb4() -> None:
+            self.write_u8(RAM_SYNTH_STATE + 0x64, 1)
+            self._record_callee("FUN_00002fb4", 0x2FB4)
+            self._simulate_bx_lr()
+
+        # FUN_00006230() -> toggle REC armed flag
+        def h_6230() -> None:
+            self.write_u8(RAM_SYNTH_STATE + 0x60, self.read_u8(RAM_SYNTH_STATE + 0x60) ^ 1)
+            self._record_callee("FUN_00006230", 0x6230)
+            self._simulate_bx_lr()
+
+        # FUN_00007ac8(btn_idx, pressed)
+        def h_7ac8() -> None:
+            btn_idx = self.uc.reg_read(UC_ARM_REG_R0)
+            pressed = self.uc.reg_read(UC_ARM_REG_R1)
+            self._record_callee("FUN_00007ac8", 0x7AC8, btn_idx=btn_idx, pressed=pressed)
+            if btn_idx == 2 and pressed != 0:
+                self.write_u8(RAM_SYNTH_STATE + 0x64, self.read_u8(RAM_SYNTH_STATE + 0x64) ^ 1)
+            elif btn_idx == 3 and pressed != 0:
+                self.write_u8(RAM_SYNTH_STATE + 0x60, self.read_u8(RAM_SYNTH_STATE + 0x60) ^ 1)
+            self._simulate_bx_lr()
+
         # FUN_00007d58(touch_mask, extra)
         def h_7d58() -> None:
             mask = self.uc.reg_read(UC_ARM_REG_R0) & 0xFFFF
@@ -508,6 +532,7 @@ class Tmpm330Emulator:
             0x00001054: h_1054,
             0x00001BCC: h_1bcc,
             0x000024EC: make_void_stub(0x24EC, "FUN_000024ec"),
+            0x00002FB4: h_2fb4,
             0x000030E8: make_void_stub(0x30E8, "FUN_000030e8"),
             0x000032D0: make_void_stub(0x32D0, "FUN_000032d0"),
             0x00003F8C: make_void_stub(0x3F8C, "FUN_00003f8c"),
@@ -517,11 +542,13 @@ class Tmpm330Emulator:
             0x00004D10: h_4d10,
             0x000053F8: h_53f8,
             0x00005594: make_void_stub(0x5594, "FUN_00005594"),
+            0x00006230: h_6230,
             0x00007080: h_7080,
             0x00007230: make_void_stub(0x7230, "FUN_00007230"),
             0x000074A8: h_74a8,
             0x000074B4: h_74b4,
             0x00007534: h_7534,
+            0x00007AC8: h_7ac8,
             0x00007D58: h_7d58,
         }
 
@@ -954,6 +981,12 @@ def test_emu_06_remaining_hooks(emu: Tmpm330Emulator) -> Dict[str, Any]:
     sp_b, sp_a = emu.run_range(0x00001A51, 0x00001A54, regs={UC_ARM_REG_R0: 0x0003, UC_ARM_REG_R1: 1})
     assert sp_a == sp_b, "Touch Key fallback SP mismatch"
     assert len(emu.events_named("FUN_00007d58")) == 1, "Touch Key did not fall back to FUN_00007d58"
+    # Finger-lift 0x0000 in ui_mode 0x05 clears TOUCH_LOCKOUT cleanly before returning to Play
+    emu.clear_trace()
+    sp_b, sp_a = emu.run_range(0x00001A51, 0x00001A54, regs={UC_ARM_REG_R0: 0x0000, UC_ARM_REG_R1: 0})
+    assert sp_a == sp_b, "Touch Key fallback release SP mismatch"
+    assert len(emu.events_named("FUN_00007d58")) == 1, "Touch Key release did not fall back to FUN_00007d58"
+    assert (emu.read_reworkd_sram()["glob_pending"] & 0x08) == 0, "Finger lift in menu did not clear LOCKOUT"
 
     # 4a-bis: ui_mode == 0x00 + Arp OFF + Unison -> falls back to FUN_00007d58 without calling reworkd_touch_arp_ingest
     touch_arp_ingest_addr = resolve_elf_symbol("reworkd_touch_arp_ingest", emu.elf_path)
@@ -1022,12 +1055,146 @@ def test_emu_06_remaining_hooks(emu: Tmpm330Emulator) -> Dict[str, Any]:
     assert emu.read_reworkd_sram()["vco_notes"] == [REWORKD_NOTE_NONE, REWORKD_NOTE_NONE, REWORKD_NOTE_NONE]
     assert emu.read_u8(RAM_EG_STATE + 0x06) == 0x00
 
-    # Non-play panel mode (ui_mode = 0x05) while still in Poly3 -> falls back to FUN_00007d58
-    emu.write_u8(RAM_TOUCH_STATE + 0x0F, 0x05)
+    # Non-play panel modes (ui_mode = 0x05 and 0x27 STEP REC) while still in Poly3 -> fall back to FUN_00007d58
+    for non_play_mode in (0x05, 0x27):
+        emu.write_u8(RAM_TOUCH_STATE + 0x0F, non_play_mode)
+        emu.clear_trace()
+        sp_b, sp_a = emu.run_range(0x00001A51, 0x00001A54, regs={UC_ARM_REG_R0: 0x0003, UC_ARM_REG_R1: 0})
+        assert sp_a == sp_b, f"Touch Poly3 ui_mode={non_play_mode:#04x} fallback SP mismatch"
+        assert len(emu.events_named("FUN_00007d58")) == 1, f"ui_mode={non_play_mode:#04x} did not fall back"
+
+    # 4d: BugHunt FUNC + 11 Race A & Race B
+    emu.reset_sram()
+    emu.seed_glob_record(flags=0x0061, midi_ch=0)
+    emu.call_fn(0x00003AE8, (0, 80, 127))  # Arp ON
+    emu.write_u8(RAM_TOUCH_STATE + 0x0F, 0x00)
+    emu.write_u16(RAM_TOUCH_STATE + 0x14, 0x0000)
+    emu.write_u8(RAM_SYNTH_STATE + 0x85, 2)
     emu.clear_trace()
-    sp_b, sp_a = emu.run_range(0x00001A51, 0x00001A54, regs={UC_ARM_REG_R0: 0x0003, UC_ARM_REG_R1: 0})
-    assert sp_a == sp_b, "Touch Poly3 non-play fallback SP mismatch"
-    assert len(emu.events_named("FUN_00007d58")) == 1
+    sp_b, sp_a = emu.run_range(0x00001A51, 0x00001A54, regs={UC_ARM_REG_R0: 0x0400, UC_ARM_REG_R1: 0})
+    assert sp_a == sp_b, "Race A pad 11 press SP mismatch"
+    sram_4d = emu.read_reworkd_sram()
+    assert sram_4d["arp_count"] == 1, "Race A pad 11 did not enqueue arp note"
+    assert (sram_4d["glob_pending"] & 0x80) == 0x80, "Race A PEND_TOUCH_ACTIVE not set"
+
+    # Press FUNC (btn_idx=7, pressed=1, panel+0xA6 = 0x80)
+    emu.write_u16(RAM_PANEL_STATE + 0xA6, 0x0080)
+    emu.clear_trace()
+    sp_b, sp_a = emu.run_range(0x00001AA9, 0x00001AAC, regs={UC_ARM_REG_R0: 7, UC_ARM_REG_R1: 1})
+    assert sp_a == sp_b, "Race A FUNC press SP mismatch"
+    sram_4d = emu.read_reworkd_sram()
+    assert sram_4d["arp_count"] == 0, "Race A FUNC press did not release pad 11"
+    assert ((sram_4d["ext_status"] >> 25) & 0x1F) == 0, "Race A ext_held != 0"
+    e7ac8 = emu.events_named("FUN_00007ac8")
+    assert len(e7ac8) == 1 and e7ac8[0]["btn_idx"] == 7 and e7ac8[0]["pressed"] == 1
+    assert (sram_4d["glob_pending"] & 0x08) == 0x08, "Race A TOUCH_LOCKOUT not set"
+
+    # Race B: return to ui_mode = 0x00 while Pad 11 (0x0400) is STILL resting -> 0 phantom notes
+    emu.write_u8(RAM_TOUCH_STATE + 0x0F, 0x00)
+    emu.clear_trace()
+    sp_b, sp_a = emu.run_range(0x00001A51, 0x00001A54, regs={UC_ARM_REG_R0: 0x0400, UC_ARM_REG_R1: 0})
+    assert sp_a == sp_b, "Race B lockout absorb SP mismatch"
+    sram_4d = emu.read_reworkd_sram()
+    assert sram_4d["arp_count"] == 0, "Race B injected phantom note"
+    assert len(emu.events_named("FUN_00007d58")) == 0
+    assert emu.read_u16(RAM_TOUCH_STATE + 0x14) == 0x0400, "Race B touch_shadow mismatch"
+    assert (sram_4d["glob_pending"] & 0x08) == 0, "Race B did not clear LOCKOUT"
+
+    # Lift 0x0000 and press 0x0001 -> plays immediately
+    sp_b, sp_a = emu.run_range(0x00001A51, 0x00001A54, regs={UC_ARM_REG_R0: 0x0000, UC_ARM_REG_R1: 0})
+    assert sp_a == sp_b
+    sp_b, sp_a = emu.run_range(0x00001A51, 0x00001A54, regs={UC_ARM_REG_R0: 0x0001, UC_ARM_REG_R1: 0})
+    assert sp_a == sp_b
+    assert emu.read_reworkd_sram()["arp_count"] == 1, "Post-Race-B press 0x0001 did not play"
+
+    # 4e: Panel Button Combo HOLD REC + TAP PLAY + Stock Non-Interference
+    emu.reset_sram()
+    emu.seed_glob_record(flags=0x0061, midi_ch=0)
+    emu.call_fn(0x00003AE8, (0, 80, 127))  # Arp ON
+    emu.write_u8(RAM_TOUCH_STATE + 0x0F, 0x00)
+    emu.write_u16(RAM_PANEL_STATE + 0xA6, 0x0008)  # REC held
+    emu.write_u8(RAM_SYNTH_STATE + 0x60, 1)        # REC armed
+    emu.write_u8(RAM_SYNTH_STATE + 0x64, 0)        # PLAY stopped
+    emu.clear_trace()
+    sp_b, sp_a = emu.run_range(0x00001AA9, 0x00001AAC, regs={UC_ARM_REG_R0: 2, UC_ARM_REG_R1: 1})
+    assert sp_a == sp_b, "HOLD REC + TAP PLAY SP mismatch"
+    assert len(emu.events_named("FUN_00006230")) == 1, "Combo did not revert REC via FUN_00006230"
+    assert emu.read_u8(RAM_SYNTH_STATE + 0x60) == 0, "Combo did not revert synth[0x60] to 0"
+    assert len(emu.events_named("FUN_00007ac8")) == 0, "Combo unexpectedly called stock FUN_00007ac8"
+    assert [e["str4"] for e in emu.events_named("FUN_00001054")] == ["Ltc1"]
+    assert (emu.read_reworkd_sram()["arp_cfg"] & 0x40) == 0x40
+
+    # Stock non-interference: FUNC+PLAY, FUNC+REC, normal PLAY -> all call stock FUN_00007ac8
+    for mask_val, btn in ((0x0084, 2), (0x0088, 3), (0x0004, 2)):
+        emu.write_u16(RAM_PANEL_STATE + 0xA6, mask_val)
+        emu.clear_trace()
+        sp_b, sp_a = emu.run_range(0x00001AA9, 0x00001AAC, regs={UC_ARM_REG_R0: btn, UC_ARM_REG_R1: 1})
+        assert sp_a == sp_b
+        assert len(emu.events_named("FUN_00007ac8")) == 1, f"Non-combo mask={mask_val:#06x} skipped FUN_00007ac8"
+
+    # Latch-on-Play stop flush: playing=1, latch a note, then PLAY stops -> arp_count == 0
+    emu.write_u8(RAM_SYNTH_STATE + 0x64, 1)
+    emu.call_fn(0x00003BFA, (0, 48, 100))
+    emu.call_fn(0x00003C18, (0, 48))
+    sram_4e = emu.read_reworkd_sram()
+    assert sram_4e["arp_count"] == 1 and (sram_4e["arp_div"] & 0x40) == 0x40
+    emu.write_u16(RAM_PANEL_STATE + 0xA6, 0x0004)  # normal PLAY tap
+    emu.clear_trace()
+    sp_b, sp_a = emu.run_range(0x00001AA9, 0x00001AAC, regs={UC_ARM_REG_R0: 2, UC_ARM_REG_R1: 1})
+    assert sp_a == sp_b
+    assert emu.read_u8(RAM_SYNTH_STATE + 0x64) == 0
+    assert emu.read_reworkd_sram()["arp_count"] == 0, "Stop via PLAY button did not flush latched notes"
+
+    # Repeat HOLD REC + TAP PLAY -> Ltc0 and arp_cfg & 0x40 == 0
+    emu.write_u16(RAM_PANEL_STATE + 0xA6, 0x0008)
+    emu.write_u8(RAM_SYNTH_STATE + 0x60, 1)
+    emu.clear_trace()
+    sp_b, sp_a = emu.run_range(0x00001AA9, 0x00001AAC, regs={UC_ARM_REG_R0: 2, UC_ARM_REG_R1: 1})
+    assert sp_a == sp_b
+    assert len(emu.events_named("FUN_00006230")) == 1
+    assert emu.read_u8(RAM_SYNTH_STATE + 0x60) == 0
+    assert len(emu.events_named("FUN_00007ac8")) == 0
+    assert [e["str4"] for e in emu.events_named("FUN_00001054")] == ["Ltc0"]
+    assert (emu.read_reworkd_sram()["arp_cfg"] & 0x40) == 0
+
+    # 4f: Arp-Rec-16 end-to-end binary execution
+    emu.reset_sram()
+    emu.seed_glob_record(flags=0x0061, midi_ch=0)
+    emu.call_fn(0x00003AE8, (0, 80, 127))  # Arp ON
+    emu.call_fn(0x00003AE8, (0, 81, 0))    # Up
+    emu.call_fn(0x00003AE8, (0, 83, 64))   # 1/16 = 6 ticks/step
+    emu.write_u8(RAM_SYNTH_STATE + 0x60, 1)        # REC armed
+    emu.write_u8(RAM_SYNTH_STATE + 0x64, 0)        # PLAY stopped
+    emu.write_u8(RAM_TOUCH_STATE + 0x0F, 0x00)     # ui_mode Play
+    emu.write_u16(RAM_TOUCH_STATE + 0x14, 0x0000)  # touch_shadow = 0
+    emu.write_u8(RAM_SYNTH_STATE + 0x85, 2)        # touch_octave = 2
+
+    emu.clear_trace()
+    sp_b, sp_a = emu.run_range(0x00001A51, 0x00001A54, regs={UC_ARM_REG_R0: 0x0001, UC_ARM_REG_R1: 0})
+    assert sp_a == sp_b, "Arp-Rec-16 touch SP mismatch"
+    assert len(emu.events_named("FUN_00002fb4")) == 1, "Arp-Rec-16 did not auto-start playback"
+    assert emu.read_u8(RAM_SYNTH_STATE + 0x64) == 1
+
+    emu.write_u8(RAM_CLOCK_ENGINE + 0x0E, 1)
+    emu.clear_trace()
+    for _ in range(90):
+        sp_b, sp_a = emu.run_range(
+            0x00002D35,
+            0x00002D38,
+            regs={
+                UC_ARM_REG_R4: RAM_CLOCK_ENGINE,
+                UC_ARM_REG_R5: 0,
+                UC_ARM_REG_R6: RAM_CLOCK_ENGINE,
+                UC_ARM_REG_R7: 0,
+                UC_ARM_REG_R8: 1,
+            },
+        )
+        assert sp_a == sp_b, "Arp-Rec-16 clock tick SP mismatch"
+    assert len(emu.events_named("FUN_00006230")) == 1, "Arp-Rec-16 did not disarm REC after 16 steps"
+    assert emu.read_u8(RAM_SYNTH_STATE + 0x60) == 0
+    sram_4f = emu.read_reworkd_sram()
+    assert sram_4f["arp_count"] == 0, "Arp-Rec-16 did not flush arp_count"
+    assert (sram_4f["glob_pending"] & 0x04) == 0, "Arp-Rec-16 did not clear REWORKD_PEND_ARP_REC_ACTIVE"
 
     # 5. Step TX 0x51AA -> bl 0xB828
     pat = bytearray(256)

@@ -26,6 +26,8 @@ void reworkd_sim_init(reworkd_sim_ctx_t *ctx, uint8_t base_channel) {
     ctx->glob_flags = 0x0061u;
     ctx->midi_tx_enabled = 1u;
     ctx->active_step_mask = 0xFFFFu;
+    ctx->seq_playing = 1u;
+    ctx->seq_rec_armed = 0u;
 
     for (i = 0u; i < 16u; ++i) {
         ctx->active_pattern[REWORKD_PATTERN_VEL_OFFSET + i] = 127u;
@@ -219,6 +221,29 @@ void reworkd_plat_set_dsp_cutoff_raw(uint32_t pwm_word) {
 void reworkd_plat_set_dsp_vca_mod(int32_t amp_offset) {
     if (g_sim_ctx != NULL) {
         g_sim_ctx->last_dsp_vca_mod = amp_offset;
+    }
+}
+
+uint8_t reworkd_plat_is_playing(void) {
+    return (g_sim_ctx != NULL && g_sim_ctx->seq_playing != 0u) ? 1u : 0u;
+}
+
+uint8_t reworkd_plat_is_rec_armed(void) {
+    return (g_sim_ctx != NULL && g_sim_ctx->seq_rec_armed != 0u) ? 1u : 0u;
+}
+
+void reworkd_plat_seq_transport(uint8_t cmd) {
+    if (g_sim_ctx == NULL) {
+        return;
+    }
+    if (cmd == 1u) {
+        g_sim_ctx->seq_playing = 1u;
+        g_sim_ctx->seq_play_start_count += 1u;
+    } else if (cmd == 2u) {
+        if (g_sim_ctx->seq_rec_armed != 0u) {
+            g_sim_ctx->seq_rec_armed = 0u;
+            g_sim_ctx->seq_rec_stop_count += 1u;
+        }
     }
 }
 

@@ -119,7 +119,7 @@ function runHostSuite(zigExe) {
 
     assert.equal(fs.existsSync(exePath), true, 'Host test binary must exist');
     const output = execFileSync(exePath, [], { encoding: 'utf8' });
-    assert.match(output, /REWORKD firmware C11 host emulation suite PASSED \(6\/6 suites\)/);
+    assert.match(output, /REWORKD firmware C11 host emulation suite PASSED \(7\/7 suites\)/);
     return output.trim();
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });

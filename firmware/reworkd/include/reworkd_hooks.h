@@ -13,6 +13,7 @@ extern "C" {
 /* ------------------------------------------------------------------------- */
 
 #define REWORKD_HOOK_GLOB_MENU_ADDR    0x000007C8u
+#define REWORKD_HOOK_PANEL_BTN_ADDR    0x00001AA8u
 #define REWORKD_HOOK_MIDI_RX_ADDR      0x00001DF8u
 #define REWORKD_HOOK_CLOCK_TICK_ADDR   0x00002A90u
 #define REWORKD_HOOK_DOWNGRADE_ADDR    0x00003800u
@@ -24,6 +25,7 @@ extern "C" {
 #define REWORKD_HOOK_TOUCH_KEY_ADDR    0x00007D58u
 #define REWORKD_HOOK_DSP_ISR_ADDR      0x0000A0EAu
 
+#define REWORKD_RAM_PANEL_STATE_ADDR   0x20000360u
 #define REWORKD_RAM_UART_PARSER_ADDR   0x20000410u
 #define REWORKD_RAM_CLOCK_ENGINE_ADDR  0x20000450u
 #define REWORKD_RAM_MIDI_TX_EN_ADDR    0x20000790u
@@ -64,6 +66,9 @@ void     reworkd_plat_write_step_vel(uint8_t step_idx, uint8_t vel);
 uint8_t  reworkd_plat_read_step_vel(uint8_t step_idx);
 void     reworkd_plat_set_dsp_cutoff_raw(uint32_t pwm_word);
 void     reworkd_plat_set_dsp_vca_mod(int32_t amp_offset);
+uint8_t  reworkd_plat_is_playing(void);
+uint8_t  reworkd_plat_is_rec_armed(void);
+void     reworkd_plat_seq_transport(uint8_t cmd);
 
 /* ------------------------------------------------------------------------- */
 /* Core REWORKD C11 Functions (Shared between Cortex-M3 & Host Static Lib)   */
@@ -99,6 +104,7 @@ void        reworkd_arp_flush(void);
 void        reworkd_arp_note_on(uint8_t note, uint8_t vel);
 void        reworkd_arp_note_off(uint8_t note);
 void        reworkd_arp_ppqn_tick(void);
+void        reworkd_arp_toggle_latch_ui(void);
 
 void        reworkd_voice_set_mode(uint8_t cc14_val);
 void        reworkd_voice_set_chord_type(uint8_t cc15_val);
