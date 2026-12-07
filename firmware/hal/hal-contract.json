@@ -1,0 +1,118 @@
+{
+  "schemaVersion": "1.0.0",
+  "library": "volca_bass_hal",
+  "version": "1.0.0",
+  "abi": {
+    "cStandard": "C11",
+    "toolchain": "zig cc 0.17.1",
+    "hostTarget": "native",
+    "embeddedTarget": "thumb-freestanding-eabi",
+    "embeddedCpu": "cortex_m3",
+    "zeroMalloc": true,
+    "vlaForbidden": true,
+    "reworkdSramBudgetBytes": 76,
+    "reworkdSramExtendedMaxBytes": 204,
+    "reworkdCodeCaveMaxBytes": 10240,
+    "reworkdCodeCaveV201Bytes": 10150
+  },
+  "statusCodes": {
+    "VB_OK": 0,
+    "VB_ERR_INVALID_ARG": -1,
+    "VB_ERR_BUFFER_FULL": -2,
+    "VB_ERR_BUFFER_EMPTY": -3,
+    "VB_ERR_TIMEOUT": -4,
+    "VB_ERR_SAFETY_VECTOR_BOOT": -5,
+    "VB_ERR_SAFETY_PSOC_IMAGE": -6,
+    "VB_ERR_SAFETY_CAVE_BOUNDS": -7,
+    "VB_ERR_SAFETY_BIN_FORMAT": -8,
+    "VB_ERR_SAFETY_DOWNGRADE": -9,
+    "VB_ERR_SAFETY_SRAM_OVERLAY": -10,
+    "VB_ERR_SAFETY_SRAM_STACK": -11,
+    "VB_ERR_SAFETY_GLOB_BITS": -12,
+    "VB_ERR_SAFETY_ISR_LATENCY": -13,
+    "VB_ERR_CALIB_INTEGRITY": -14
+  },
+  "mmioBases": {
+    "GPIO": "0x40000000",
+    "GPIO_BITBAND": "0x42000000",
+    "TMRB": "0x40010000",
+    "SBI0": "0x40020000",
+    "SIO0": "0x400200C0",
+    "ADC": "0x40030000",
+    "WDT": "0x40040000",
+    "CG": "0x40040200",
+    "FC": "0x40040520",
+    "NVIC": "0xE000E100"
+  },
+  "invariants": {
+    "VB-SAFE-01": {
+      "range": "0x00000000..0x000003FF",
+      "exception": "0x000001FC..0x000001FD",
+      "statusCode": "VB_ERR_SAFETY_VECTOR_BOOT"
+    },
+    "VB-SAFE-02": {
+      "range": "0x0000E000..0x0000FFFF",
+      "psocVersion": "0x0008",
+      "statusCode": "VB_ERR_SAFETY_PSOC_IMAGE"
+    },
+    "VB-SAFE-03": {
+      "range": "0x0000B800..0x0000DFFF",
+      "v201SafeStart": "0x0000B85A",
+      "statusCode": "VB_ERR_SAFETY_CAVE_BOUNDS"
+    },
+    "VB-SAFE-04": {
+      "exactSizeBytes": 65536,
+      "korgMagic": "0x47524F4B",
+      "deviceIdLe": "0xFF002FB2",
+      "fskCrc16Poly": "0x8408",
+      "statusCode": "VB_ERR_SAFETY_BIN_FORMAT"
+    },
+    "VB-SAFE-05": {
+      "downgradeGuardAddr": "0x00003800",
+      "nopBytes": [
+        0,
+        191
+      ],
+      "statusCode": "VB_ERR_SAFETY_DOWNGRADE"
+    },
+    "VB-SAFE-06": {
+      "volatileOverlay": "0x20000000..0x200001FF",
+      "statusCode": "VB_ERR_SAFETY_SRAM_OVERLAY"
+    },
+    "VB-SAFE-07": {
+      "primaryRange": "0x20001BB4..0x20001BFF",
+      "extendedEnd": "0x20001C7F",
+      "statusCode": "VB_ERR_SAFETY_SRAM_STACK"
+    },
+    "VB-SAFE-08": {
+      "globMagic": "0x424F4C47",
+      "stockMask": "0x00FF",
+      "reworkdMask": "0xFF00",
+      "maxUserPages": 254,
+      "statusCode": "VB_ERR_SAFETY_GLOB_BITS"
+    },
+    "VB-SAFE-09": {
+      "isrSafeRequired": true,
+      "statusCode": "VB_ERR_SAFETY_ISR_LATENCY"
+    },
+    "VB-SAFE-10": {
+      "calibRange": "0x00006794..0x00006F4B",
+      "statusCode": "VB_ERR_CALIB_INTEGRITY"
+    }
+  },
+  "subsystems": [
+    "01-soc-clock-wdt-flash",
+    "02-gpio-bitband-gates",
+    "03-tmrb-pwm-vco-dac",
+    "04-sbi0-psoc-touch-panel",
+    "05-uart0-midi-ring",
+    "06-adc-pots-battery",
+    "07-user-flash-glob-patterns",
+    "08-synth-voice-arp-dsp",
+    "09-safety-preflight-fsk"
+  ],
+  "artifacts": {
+    "host": "build/hal/host/libvolca_bass_hal_host.a",
+    "tmpm330": "build/hal/tmpm330/libvolca_bass_hal_tmpm330.a"
+  }
+}

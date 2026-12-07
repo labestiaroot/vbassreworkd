@@ -13,60 +13,63 @@
   <!-- Outer Dark Frame -->
   <rect x="8" y="8" width="1184" height="304" rx="18" fill="url(#bgFrame)" stroke="#2A2C32" stroke-width="2"/>
 
-  <!-- Card 1: Unlock Mk2 Modes -->
+  <!-- Card 1: Live Mk2 Menu -->
   <g transform="translate(28, 26)">
     <rect x="0" y="0" width="360" height="268" rx="14" fill="url(#cardSurface)" stroke="#2F333D" stroke-width="1.5"/>
-    <rect x="22" y="20" width="84" height="24" rx="12" fill="#252014" stroke="#D4A843" stroke-width="1"/>
-    <text x="64" y="36" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" letter-spacing="1" fill="#F2C864">
-      STEP 1
+    <rect x="22" y="20" width="94" height="24" rx="12" fill="#252014" stroke="#D4A843" stroke-width="1"/>
+    <text x="69" y="36" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" letter-spacing="1" fill="#F2C864">
+      MK2 MENU
     </text>
-    <text x="22" y="72" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="18" font-weight="700" fill="#F5F5F7">
-      Unlock Mk2 Modes
-    </text>
-
-    <rect x="22" y="88" width="316" height="38" rx="8" fill="#0B0C0E" stroke="#D4A843" stroke-width="1.2"/>
-    <text x="180" y="112" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="800" letter-spacing="0.8" fill="#D4A843">
-      HOLD FUNC + POWER
+    <text x="22" y="70" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="18" font-weight="700" fill="#F5F5F7">
+      Live Mk2 Menu
     </text>
 
-    <text x="22" y="156" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="500" fill="#C4C9D4">
-      Tap Steps 9–16 to toggle:
+    <rect x="22" y="86" width="316" height="38" rx="8" fill="#0B0C0E" stroke="#D4A843" stroke-width="1.2"/>
+    <text x="180" y="110" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="800" letter-spacing="0.8" fill="#D4A843">
+      DOUBLE-TAP FUNC
     </text>
-    <text x="22" y="184" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="700" fill="#F5F5F7">
-      ArP1 Arp · Ltc1 Latch · PLy1 Poly3
+
+    <text x="22" y="152" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#F5F5F7">
+      Hold Pad (0.3s): Peek value (7-seg)
     </text>
-    <text x="22" y="210" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="700" fill="#F5F5F7">
-      dEn1 Dual EG · drF1 Drift
+    <text x="22" y="178" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#C4C9D4">
+      Tap Pad (&lt;0.3s): Cycle option
     </text>
-    <text x="22" y="242" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#4ADE80">
-      Press REC to save to Flash
+    <text x="22" y="210" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#4ADE80">
+      REC Save M1-M8 · MEMORY Reset
+    </text>
+    <text x="22" y="236" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#F2C864">
+      PLAY Keep Live · FUNC Undo
     </text>
   </g>
 
-  <!-- Card 2: Live Arp Latch -->
+  <!-- Card 2: Per-Memory Slots -->
   <g transform="translate(420, 26)">
     <rect x="0" y="0" width="360" height="268" rx="14" fill="url(#cardSurface)" stroke="#2F333D" stroke-width="1.5"/>
-    <rect x="22" y="20" width="94" height="24" rx="12" fill="#13251B" stroke="#2EA44F" stroke-width="1"/>
-    <text x="69" y="36" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" letter-spacing="1" fill="#4ADE80">
-      LIVE JAM
+    <rect x="22" y="20" width="112" height="24" rx="12" fill="#13251B" stroke="#2EA44F" stroke-width="1"/>
+    <text x="78" y="36" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" letter-spacing="1" fill="#4ADE80">
+      PER-MEMORY
     </text>
-    <text x="22" y="72" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="18" font-weight="700" fill="#F5F5F7">
-      Live Arp Latch
-    </text>
-
-    <rect x="22" y="88" width="316" height="38" rx="8" fill="#0B0C0E" stroke="#2EA44F" stroke-width="1.2"/>
-    <text x="180" y="112" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="800" letter-spacing="0.8" fill="#4ADE80">
-      HOLD REC + TAP PLAY
+    <text x="22" y="70" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="18" font-weight="700" fill="#F5F5F7">
+      Saved Per Slot
     </text>
 
-    <text x="22" y="156" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#F5F5F7">
-      Flip Latch (Ltc1 / Ltc0) on the fly
+    <rect x="22" y="86" width="316" height="38" rx="8" fill="#0B0C0E" stroke="#2EA44F" stroke-width="1.2"/>
+    <text x="180" y="110" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="800" letter-spacing="0.8" fill="#4ADE80">
+      PADS 1–16 &amp; M1–M8
     </text>
-    <text x="22" y="182" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="500" fill="#C4C9D4">
-      without stopping playback or arming REC.
+
+    <text x="22" y="152" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#C4C9D4">
+      No reboot or MIDI needed:
     </text>
-    <text x="22" y="218" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="500" fill="#9CA3AF">
-      Stopping PLAY clears held notes cleanly.
+    <text x="22" y="178" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#F5F5F7">
+      Arp · Latch (Pad 5) · Poly3 · Chord
+    </text>
+    <text x="22" y="204" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#F5F5F7">
+      LFO 2.0 · Dual ADSR · Swing · Drift
+    </text>
+    <text x="22" y="236" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#9CA3AF">
+      Pad 16 reserved for VCO Polyrhythm
     </text>
   </g>
 
@@ -77,22 +80,22 @@
     <text x="78" y="36" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" letter-spacing="1" fill="#FF6961">
       ARP-REC-16
     </text>
-    <text x="22" y="72" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="18" font-weight="700" fill="#F5F5F7">
+    <text x="22" y="70" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="18" font-weight="700" fill="#F5F5F7">
       Instant 16-Step Capture
     </text>
 
-    <rect x="22" y="88" width="316" height="38" rx="8" fill="#0B0C0E" stroke="#FF3B30" stroke-width="1.2"/>
-    <text x="180" y="112" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="800" letter-spacing="0.8" fill="#FF6961">
+    <rect x="22" y="86" width="316" height="38" rx="8" fill="#0B0C0E" stroke="#FF3B30" stroke-width="1.2"/>
+    <text x="180" y="110" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="800" letter-spacing="0.8" fill="#FF6961">
       ARM REC + HOLD CHORD
     </text>
 
-    <text x="22" y="156" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#F5F5F7">
+    <text x="22" y="152" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#F5F5F7">
       Auto-starts PLAY on first touch,
     </text>
-    <text x="22" y="182" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="500" fill="#C4C9D4">
+    <text x="22" y="178" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="500" fill="#C4C9D4">
       records 16 Arp steps straight into
     </text>
-    <text x="22" y="208" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="500" fill="#C4C9D4">
+    <text x="22" y="204" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="500" fill="#C4C9D4">
       the sequencer &amp; auto-disarms at Step 16.
     </text>
   </g>

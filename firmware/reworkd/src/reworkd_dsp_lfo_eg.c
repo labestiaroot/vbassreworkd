@@ -2,8 +2,8 @@
 #include "reworkd_midi_map.h"
 
 #ifdef REWORKD_TARGET_TMPM330
-#define REWORKD_DSP_SEC __attribute__((section(".reworkd.dsp_lfo_eg")))
-#define REWORKD_RO_SEC  __attribute__((section(".rodata")))
+#define REWORKD_DSP_SEC
+#define REWORKD_RO_SEC
 #else
 #define REWORKD_DSP_SEC
 #define REWORKD_RO_SEC

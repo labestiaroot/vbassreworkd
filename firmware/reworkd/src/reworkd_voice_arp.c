@@ -2,8 +2,8 @@
 #include "reworkd_midi_map.h"
 
 #ifdef REWORKD_TARGET_TMPM330
-#define REWORKD_ARP_SEC __attribute__((section(".reworkd.midi_voice_arp")))
-#define REWORKD_RO_SEC  __attribute__((section(".rodata")))
+#define REWORKD_ARP_SEC
+#define REWORKD_RO_SEC
 #else
 #define REWORKD_ARP_SEC
 #define REWORKD_RO_SEC
@@ -30,6 +30,18 @@ REWORKD_RO_SEC static const uint8_t reworkd_arp_ppqn_table[6] = {
 };
 
 static REWORKD_ARP_SEC uint16_t reworkd_note_to_vco_q8(uint8_t vco_idx, uint8_t note, int16_t drift_q8);
+
+static REWORKD_ARP_SEC void reworkd_clear_vco_notes(reworkd_sram_t *s) {
+    s->vco_notes[0] = REWORKD_NOTE_NONE;
+    s->vco_notes[1] = REWORKD_NOTE_NONE;
+    s->vco_notes[2] = REWORKD_NOTE_NONE;
+}
+
+static REWORKD_ARP_SEC void reworkd_trigger_vco_slot(reworkd_sram_t *s, uint8_t slot,
+                                                     uint8_t note, int16_t drift_q8) {
+    s->vco_notes[slot] = note;
+    reworkd_plat_trigger_vco_note_q8(slot, reworkd_note_to_vco_q8(slot, note, drift_q8), 3u);
+}
 
 static REWORKD_ARP_SEC uint8_t reworkd_clamp_note_i32(int32_t note) {
     if (note < 0) {
@@ -71,18 +83,12 @@ REWORKD_ARP_SEC uint8_t reworkd_arp_step_ticks_for_current(void) {
     }
 
     swing_pct = (uint16_t)(50u + (((uint32_t)s->seq_swing * 25u) / 127u));
-    if (swing_pct <= 50u) {
-        return base;
-    }
     two_steps = (uint16_t)((uint16_t)base * 2u);
     even_ticks = (uint16_t)(((uint32_t)base * (uint32_t)swing_pct + 25u) / 50u);
     if (even_ticks >= two_steps) {
         even_ticks = (uint16_t)(two_steps - 1u);
     }
     odd_ticks = (uint16_t)(two_steps - even_ticks);
-    if (odd_ticks == 0u) {
-        odd_ticks = 1u;
-    }
     return ((s->arp_step_idx & 1u) == 0u) ? (uint8_t)even_ticks : (uint8_t)odd_ticks;
 }
 
@@ -113,9 +119,7 @@ static REWORKD_ARP_SEC void reworkd_arp_emit_active_off(reworkd_sram_t *s) {
         s->arp_dir_oct &= (uint8_t)(~REWORKD_ARP_GATE_HIGH_BIT);
         if (reworkd_voice_note_off(base_ch, note) == 0u) {
             uint8_t rel_mask = (uint8_t)(0x07u & (uint8_t)(~s->vco_mute_mask));
-            s->vco_notes[0] = REWORKD_NOTE_NONE;
-            s->vco_notes[1] = REWORKD_NOTE_NONE;
-            s->vco_notes[2] = REWORKD_NOTE_NONE;
+            reworkd_clear_vco_notes(s);
             if (rel_mask != 0u) {
                 reworkd_plat_eg_note_off(rel_mask);
             }
@@ -139,38 +143,33 @@ static REWORKD_ARP_SEC void reworkd_arp_clear_queues(reworkd_sram_t *s) {
     s->arp_dir_oct &= (uint8_t)(~(REWORKD_ARP_DIR_DESC_BIT | REWORKD_ARP_CUR_OCT_MASK));
 }
 
-static REWORKD_ARP_SEC uint8_t reworkd_arp_pick_note(reworkd_sram_t *s, uint8_t *out_oct) {
-    uint8_t octaves = (uint8_t)(((s->arp_cfg & REWORKD_ARP_CFG_OCT_MASK) >> REWORKD_ARP_CFG_OCT_SHIFT) + 1u);
-    uint8_t mode = (uint8_t)((s->arp_cfg & REWORKD_ARP_CFG_MODE_MASK) >> REWORKD_ARP_CFG_MODE_SHIFT);
-    uint16_t total = (uint16_t)s->arp_count * (uint16_t)octaves;
+static REWORKD_ARP_SEC uint8_t reworkd_arp_pick_note(reworkd_sram_t *s, uint8_t mode,
+                                                 uint16_t total, uint16_t *out_cycle) {
     uint16_t linear_idx = 0u;
+    uint16_t cycle = (total > 0u) ? total : 1u;
     uint8_t oct_idx = 0u;
     uint8_t note_idx = 0u;
     uint8_t base_note;
 
     if (total == 0u) {
-        *out_oct = 0u;
+        *out_cycle = 1u;
         return REWORKD_NOTE_NONE;
     }
 
     switch (mode) {
         case (uint8_t)VB_ARP_UP:
+        case (uint8_t)VB_ARP_ORDER:
             linear_idx = (uint16_t)(s->arp_step_idx % total);
-            oct_idx = (uint8_t)(linear_idx / s->arp_count);
-            note_idx = (uint8_t)(linear_idx % s->arp_count);
-            base_note = s->arp_sorted[note_idx];
             break;
 
         case (uint8_t)VB_ARP_DOWN:
             linear_idx = (uint16_t)(total - 1u - (s->arp_step_idx % total));
-            oct_idx = (uint8_t)(linear_idx / s->arp_count);
-            note_idx = (uint8_t)(linear_idx % s->arp_count);
-            base_note = s->arp_sorted[note_idx];
             break;
 
         case (uint8_t)VB_ARP_UP_DOWN: {
-            uint16_t cycle = (total > 1u) ? (uint16_t)(2u * total - 2u) : 1u;
-            uint16_t pos = (uint16_t)(s->arp_step_idx % cycle);
+            uint16_t pos;
+            cycle = (total > 1u) ? (uint16_t)(2u * total - 2u) : 1u;
+            pos = (uint16_t)(s->arp_step_idx % cycle);
             if (pos < total) {
                 linear_idx = pos;
                 s->arp_dir_oct &= (uint8_t)(~REWORKD_ARP_DIR_DESC_BIT);
@@ -178,47 +177,52 @@ static REWORKD_ARP_SEC uint8_t reworkd_arp_pick_note(reworkd_sram_t *s, uint8_t 
                 linear_idx = (uint16_t)(cycle - pos);
                 s->arp_dir_oct |= REWORKD_ARP_DIR_DESC_BIT;
             }
-            oct_idx = (uint8_t)(linear_idx / s->arp_count);
-            note_idx = (uint8_t)(linear_idx % s->arp_count);
-            base_note = s->arp_sorted[note_idx];
             break;
         }
-
-        case (uint8_t)VB_ARP_ORDER:
-            linear_idx = (uint16_t)(s->arp_step_idx % total);
-            oct_idx = (uint8_t)(linear_idx / s->arp_count);
-            note_idx = (uint8_t)(linear_idx % s->arp_count);
-            base_note = s->arp_notes[note_idx];
-            break;
 
         case (uint8_t)VB_ARP_RANDOM:
         default:
             s->lfsr16 = reworkd_lfsr16_next(s->lfsr16);
             linear_idx = (uint16_t)(s->lfsr16 % total);
-            oct_idx = (uint8_t)(linear_idx / s->arp_count);
-            note_idx = (uint8_t)(linear_idx % s->arp_count);
-            base_note = s->arp_sorted[note_idx];
             break;
     }
 
+    *out_cycle = cycle;
+    oct_idx = (uint8_t)(linear_idx / s->arp_count);
+    note_idx = (uint8_t)(linear_idx % s->arp_count);
+    base_note = (mode == (uint8_t)VB_ARP_ORDER) ? s->arp_notes[note_idx] : s->arp_sorted[note_idx];
+
     s->arp_dir_oct = (uint8_t)((s->arp_dir_oct & (uint8_t)(~REWORKD_ARP_CUR_OCT_MASK)) |
                                ((oct_idx << REWORKD_ARP_CUR_OCT_SHIFT) & REWORKD_ARP_CUR_OCT_MASK));
-    *out_oct = oct_idx;
     return reworkd_clamp_note_i32((int32_t)base_note + ((int32_t)oct_idx * 12));
 }
 
+static REWORKD_ARP_SEC uint8_t reworkd_trigger_vcos_notes(reworkd_sram_t *s, const uint8_t notes[3]) {
+    int16_t drift_q8[3];
+    uint8_t trig_mask = 0u;
+    uint8_t i;
+    reworkd_voice_compute_drift_q8(drift_q8);
+    for (i = 0u; i < 3u; ++i) {
+        if ((s->vco_mute_mask & (1u << i)) == 0u) {
+            reworkd_trigger_vco_slot(s, i, notes[i], drift_q8[i]);
+            trig_mask |= (uint8_t)(1u << i);
+        } else {
+            s->vco_notes[i] = REWORKD_NOTE_NONE;
+        }
+    }
+    return trig_mask;
+}
+
 static REWORKD_ARP_SEC void reworkd_arp_fire_step(reworkd_sram_t *s) {
-    uint8_t oct_idx = 0u;
-    uint8_t note = reworkd_arp_pick_note(s, &oct_idx);
-    uint8_t step_ticks = reworkd_arp_step_ticks_for_current();
-    uint8_t vel = reworkd_ext_get_last_vel(s);
-    uint8_t base_ch = reworkd_plat_get_base_channel();
     uint8_t octaves = (uint8_t)(((s->arp_cfg & REWORKD_ARP_CFG_OCT_MASK) >> REWORKD_ARP_CFG_OCT_SHIFT) + 1u);
     uint8_t mode = (uint8_t)((s->arp_cfg & REWORKD_ARP_CFG_MODE_MASK) >> REWORKD_ARP_CFG_MODE_SHIFT);
     uint16_t total = (uint16_t)s->arp_count * (uint16_t)octaves;
-    uint16_t cycle;
+    uint16_t cycle = 1u;
+    uint8_t note = reworkd_arp_pick_note(s, mode, total, &cycle);
+    uint8_t step_ticks = reworkd_arp_step_ticks_for_current();
+    uint8_t vel = reworkd_ext_get_last_vel(s);
+    uint8_t base_ch = reworkd_plat_get_base_channel();
     uint8_t rec_active_now = 0u;
-    (void)oct_idx;
 
     if (note == REWORKD_NOTE_NONE) {
         return;
@@ -248,23 +252,12 @@ static REWORKD_ARP_SEC void reworkd_arp_fire_step(reworkd_sram_t *s) {
     }
 
     if (reworkd_voice_note_on(base_ch, note, vel) == 0u) {
-        int16_t drift_q8[3];
-        uint8_t trig_mask = 0u;
-        uint8_t i;
-
-        reworkd_voice_compute_drift_q8(drift_q8);
-        for (i = 0u; i < 3u; ++i) {
-            if ((s->vco_mute_mask & (1u << i)) == 0u) {
-                s->vco_notes[i] = note;
-                reworkd_plat_trigger_vco_note_q8(
-                    i,
-                    reworkd_note_to_vco_q8(i, note, drift_q8[i]),
-                    3u);
-                trig_mask |= (uint8_t)(1u << i);
-            } else {
-                s->vco_notes[i] = REWORKD_NOTE_NONE;
-            }
-        }
+        uint8_t notes3[3];
+        uint8_t trig_mask;
+        notes3[0] = note;
+        notes3[1] = note;
+        notes3[2] = note;
+        trig_mask = reworkd_trigger_vcos_notes(s, notes3);
         if (trig_mask != 0u) {
             reworkd_plat_eg_note_on(trig_mask, vel);
         }
@@ -273,11 +266,6 @@ static REWORKD_ARP_SEC void reworkd_arp_fire_step(reworkd_sram_t *s) {
         reworkd_plat_midi_tx_note_on(base_ch, note, vel);
     }
 
-    if (mode == (uint8_t)VB_ARP_UP_DOWN && total > 1u) {
-        cycle = (uint16_t)(2u * total - 2u);
-    } else {
-        cycle = (total > 0u) ? total : 1u;
-    }
     s->arp_step_idx = (uint8_t)(((uint16_t)s->arp_step_idx + 1u) % cycle);
 
     if (rec_active_now != 0u) {
@@ -330,47 +318,34 @@ REWORKD_ARP_SEC void reworkd_arp_flush(void) {
 }
 
 static REWORKD_ARP_SEC void reworkd_arp_insert_sorted(reworkd_sram_t *s, uint8_t note) {
+    uint8_t i = s->arp_count;
+    while (i > 0u && s->arp_sorted[i - 1u] > note) {
+        s->arp_sorted[i] = s->arp_sorted[i - 1u];
+        --i;
+    }
+    s->arp_sorted[i] = note;
+}
+
+static REWORKD_ARP_SEC uint8_t reworkd_arp_erase_from(uint8_t *arr, uint8_t count, uint8_t note) {
     uint8_t i;
-    uint8_t pos = s->arp_count;
-    for (i = 0u; i < s->arp_count; ++i) {
-        if (s->arp_sorted[i] > note) {
-            pos = i;
-            break;
+    for (i = 0u; i < count; ++i) {
+        if (arr[i] == note) {
+            while ((uint8_t)(i + 1u) < count) {
+                arr[i] = arr[i + 1u];
+                ++i;
+            }
+            arr[count - 1u] = REWORKD_NOTE_NONE;
+            return 1u;
         }
     }
-    for (i = s->arp_count; i > pos; --i) {
-        s->arp_sorted[i] = s->arp_sorted[i - 1u];
-    }
-    s->arp_sorted[pos] = note;
+    return 0u;
 }
 
 static REWORKD_ARP_SEC void reworkd_arp_remove_note(reworkd_sram_t *s, uint8_t note) {
-    uint8_t i;
-    uint8_t found = 0u;
-
-    for (i = 0u; i < s->arp_count; ++i) {
-        if (found == 0u && s->arp_notes[i] == note) {
-            found = 1u;
-        }
-        if (found != 0u && (i + 1u) < s->arp_count) {
-            s->arp_notes[i] = s->arp_notes[i + 1u];
-        }
-    }
-    if (found == 0u) {
+    if (reworkd_arp_erase_from(s->arp_notes, s->arp_count, note) == 0u) {
         return;
     }
-    s->arp_notes[s->arp_count - 1u] = REWORKD_NOTE_NONE;
-
-    found = 0u;
-    for (i = 0u; i < s->arp_count; ++i) {
-        if (found == 0u && s->arp_sorted[i] == note) {
-            found = 1u;
-        }
-        if (found != 0u && (i + 1u) < s->arp_count) {
-            s->arp_sorted[i] = s->arp_sorted[i + 1u];
-        }
-    }
-    s->arp_sorted[s->arp_count - 1u] = REWORKD_NOTE_NONE;
+    (void)reworkd_arp_erase_from(s->arp_sorted, s->arp_count, note);
     s->arp_count = (uint8_t)(s->arp_count - 1u);
 }
 
@@ -470,16 +445,12 @@ REWORKD_ARP_SEC void reworkd_arp_ppqn_tick(void) {
         return;
     }
 
-    if (reworkd_arp_is_enabled() == 0u) {
-        reworkd_arp_emit_active_off(s);
-        reworkd_arp_set_state((uint8_t)VB_ARP_STATE_DISABLED);
-        return;
-    }
-
-    if (s->arp_count == 0u) {
+    if (reworkd_arp_is_enabled() == 0u || s->arp_count == 0u) {
         reworkd_arp_emit_active_off(s);
         s->arp_tick_rem = 0u;
-        reworkd_arp_set_state((uint8_t)VB_ARP_STATE_IDLE);
+        reworkd_arp_set_state((reworkd_arp_is_enabled() != 0u)
+                              ? (uint8_t)VB_ARP_STATE_IDLE
+                              : (uint8_t)VB_ARP_STATE_DISABLED);
         return;
     }
 
@@ -598,30 +569,31 @@ REWORKD_ARP_SEC void reworkd_voice_compute_chord_notes(uint8_t root_note, uint8_
     uint8_t ct = (uint8_t)((s->voice_cursor & REWORKD_VC_CHORD_MASK) >> REWORKD_VC_CHORD_SHIFT);
     uint8_t i;
 
+    out_vcos[0] = root_note;
+    out_vcos[1] = root_note;
+    out_vcos[2] = root_note;
+
     switch (s->voice_mode) {
         case (uint8_t)VB_VOICE_OCTAVE:
-            out_vcos[0] = root_note;
             out_vcos[1] = reworkd_clamp_note_i32((int32_t)root_note + 12);
-            out_vcos[2] = (root_note >= 12u) ? (uint8_t)(root_note - 12u) : root_note;
+            if (root_note >= 12u) {
+                out_vcos[2] = (uint8_t)(root_note - 12u);
+            }
             break;
 
         case (uint8_t)VB_VOICE_FIFTH:
-            out_vcos[0] = root_note;
             out_vcos[1] = reworkd_clamp_note_i32((int32_t)root_note + 7);
             out_vcos[2] = reworkd_clamp_note_i32((int32_t)root_note + 12);
             break;
 
         case (uint8_t)VB_VOICE_CHORD:
-            for (i = 0u; i < 3u; ++i) {
+            for (i = 1u; i < 3u; ++i) {
                 out_vcos[i] = reworkd_clamp_note_i32((int32_t)root_note +
                                                      (int32_t)reworkd_chord_intervals[ct & 0x07u][i]);
             }
             break;
 
         default:
-            out_vcos[0] = root_note;
-            out_vcos[1] = root_note;
-            out_vcos[2] = root_note;
             break;
     }
 }
@@ -640,16 +612,9 @@ REWORKD_ARP_SEC void reworkd_voice_compute_drift_q8(int16_t out_q8[3]) {
 
     for (i = 0u; i < 3u; ++i) {
         int32_t raw_cents;
-        int32_t q8;
         s->lfsr16 = reworkd_lfsr16_next(s->lfsr16);
-        raw_cents = (int32_t)(s->lfsr16 % 31u) - 15; /* -15..+15 cents */
-        q8 = (raw_cents * (int32_t)depth * 256) / (127 * 100);
-        if (q8 > 39) {
-            q8 = 39;
-        } else if (q8 < -39) {
-            q8 = -39;
-        }
-        out_q8[i] = (int16_t)q8;
+        raw_cents = (int32_t)(s->lfsr16 % 31u) - 15; /* -15..+15 cents; max |q8| = 38 */
+        out_q8[i] = (int16_t)((raw_cents * (int32_t)depth * 256) / (127 * 100));
     }
 }
 
@@ -662,6 +627,12 @@ static REWORKD_ARP_SEC uint16_t reworkd_note_to_vco_q8(uint8_t vco_idx, uint8_t 
         shifted = 127 * 256;
     }
     return (uint16_t)shifted;
+}
+
+static REWORKD_ARP_SEC uint8_t reworkd_advance_voice_cursor(reworkd_sram_t *s, uint8_t slot) {
+    s->voice_cursor = (uint8_t)((s->voice_cursor & (uint8_t)(~REWORKD_VC_CURSOR_MASK)) |
+                                ((slot + 1u) % 3u));
+    return slot;
 }
 
 static REWORKD_ARP_SEC uint8_t reworkd_pick_poly3_slot(reworkd_sram_t *s, uint8_t note) {
@@ -679,9 +650,7 @@ static REWORKD_ARP_SEC uint8_t reworkd_pick_poly3_slot(reworkd_sram_t *s, uint8_
         uint8_t slot = (uint8_t)((cursor + i) % 3u);
         if (s->vco_notes[slot] == REWORKD_NOTE_NONE &&
             (s->vco_mute_mask & (1u << slot)) == 0u) {
-            s->voice_cursor = (uint8_t)((s->voice_cursor & (uint8_t)(~REWORKD_VC_CURSOR_MASK)) |
-                                        ((slot + 1u) % 3u));
-            return slot;
+            return reworkd_advance_voice_cursor(s, slot);
         }
     }
     /* Smart voice stealing: preserve lowest root note */
@@ -694,9 +663,7 @@ static REWORKD_ARP_SEC uint8_t reworkd_pick_poly3_slot(reworkd_sram_t *s, uint8_
     for (i = 0u; i < 3u; ++i) {
         uint8_t slot = (uint8_t)((cursor + i) % 3u);
         if (slot != root_slot) {
-            s->voice_cursor = (uint8_t)((s->voice_cursor & (uint8_t)(~REWORKD_VC_CURSOR_MASK)) |
-                                        ((slot + 1u) % 3u));
-            return slot;
+            return reworkd_advance_voice_cursor(s, slot);
         }
     }
     return 0u;
@@ -705,44 +672,36 @@ static REWORKD_ARP_SEC uint8_t reworkd_pick_poly3_slot(reworkd_sram_t *s, uint8_
 REWORKD_ARP_SEC uint8_t reworkd_voice_note_on(uint8_t rx_ch, uint8_t note, uint8_t vel) {
     reworkd_sram_t *s = reworkd_sram_ptr();
     uint8_t base_ch = reworkd_plat_get_base_channel();
+    uint8_t is_multi = (s->voice_mode == (uint8_t)VB_VOICE_MULTI_3CH) ? 1u : 0u;
+    uint8_t ch_off = (uint8_t)((rx_ch + 16u - base_ch) % 16u);
     int16_t drift_q8[3];
     uint8_t prev_active;
     uint8_t trig_mask = 0u;
-    uint8_t i;
 
     reworkd_init_lazy();
     if (vel == 0u) {
         return reworkd_voice_note_off(rx_ch, note);
     }
 
-    if (s->voice_mode == (uint8_t)VB_VOICE_MULTI_3CH) {
-        uint8_t ch_off = (uint8_t)((rx_ch + 16u - base_ch) % 16u);
-        if (ch_off >= 3u) {
-            return 0u;
-        }
-        reworkd_plat_reset_apo();
-        reworkd_dsp_on_note_on(note, vel);
-        if ((s->vco_mute_mask & (1u << ch_off)) != 0u) {
-            return 1u;
-        }
-        reworkd_voice_compute_drift_q8(drift_q8);
-        prev_active = (s->vco_notes[ch_off] != REWORKD_NOTE_NONE) ? 1u : 0u;
-        s->vco_notes[ch_off] = note;
-        reworkd_plat_trigger_vco_note_q8(ch_off,
-                                         reworkd_note_to_vco_q8(ch_off, note, drift_q8[ch_off]),
-                                         3u);
-        if ((s->voice_cursor & REWORKD_VC_TRIG_MULTI_BIT) != 0u || prev_active == 0u) {
-            reworkd_plat_eg_note_on((uint8_t)(1u << ch_off), vel);
-        }
-        return 1u;
-    }
-
-    if (rx_ch != base_ch) {
+    if ((is_multi != 0u && ch_off >= 3u) || (is_multi == 0u && rx_ch != base_ch)) {
         return 0u;
     }
 
     reworkd_plat_reset_apo();
     reworkd_dsp_on_note_on(note, vel);
+
+    if (is_multi != 0u) {
+        if ((s->vco_mute_mask & (1u << ch_off)) != 0u) {
+            return 1u;
+        }
+        reworkd_voice_compute_drift_q8(drift_q8);
+        prev_active = (s->vco_notes[ch_off] != REWORKD_NOTE_NONE) ? 1u : 0u;
+        reworkd_trigger_vco_slot(s, ch_off, note, drift_q8[ch_off]);
+        if ((s->voice_cursor & REWORKD_VC_TRIG_MULTI_BIT) != 0u || prev_active == 0u) {
+            reworkd_plat_eg_note_on((uint8_t)(1u << ch_off), vel);
+        }
+        return 1u;
+    }
 
     if (s->voice_mode == (uint8_t)VB_VOICE_UNISON) {
         s->vco_notes[0] = note;
@@ -752,45 +711,27 @@ REWORKD_ARP_SEC uint8_t reworkd_voice_note_on(uint8_t rx_ch, uint8_t note, uint8
         return 0u;
     }
 
-    reworkd_voice_compute_drift_q8(drift_q8);
     prev_active = (uint8_t)((s->vco_notes[0] != REWORKD_NOTE_NONE) ||
                             (s->vco_notes[1] != REWORKD_NOTE_NONE) ||
                             (s->vco_notes[2] != REWORKD_NOTE_NONE));
 
-    if (s->voice_mode == (uint8_t)VB_VOICE_POLY3) {
-        uint8_t slot = reworkd_pick_poly3_slot(s, note);
-        if ((s->vco_mute_mask & (1u << slot)) == 0u) {
-            s->vco_notes[slot] = note;
-            reworkd_plat_trigger_vco_note_q8(slot,
-                                             reworkd_note_to_vco_q8(slot, note, drift_q8[slot]),
-                                             3u);
-            trig_mask = (uint8_t)(1u << slot);
+    if (s->voice_mode == (uint8_t)VB_VOICE_POLY3 ||
+        s->voice_mode == (uint8_t)VB_VOICE_VCO_CYCLE) {
+        uint8_t slot;
+        reworkd_voice_compute_drift_q8(drift_q8);
+        if (s->voice_mode == (uint8_t)VB_VOICE_POLY3) {
+            slot = reworkd_pick_poly3_slot(s, note);
+        } else {
+            slot = reworkd_advance_voice_cursor(s, (uint8_t)((s->voice_cursor & REWORKD_VC_CURSOR_MASK) % 3u));
         }
-    } else if (s->voice_mode == (uint8_t)VB_VOICE_VCO_CYCLE) {
-        uint8_t slot = (uint8_t)((s->voice_cursor & REWORKD_VC_CURSOR_MASK) % 3u);
-        s->voice_cursor = (uint8_t)((s->voice_cursor & (uint8_t)(~REWORKD_VC_CURSOR_MASK)) |
-                                    ((slot + 1u) % 3u));
         if ((s->vco_mute_mask & (1u << slot)) == 0u) {
-            s->vco_notes[slot] = note;
-            reworkd_plat_trigger_vco_note_q8(slot,
-                                             reworkd_note_to_vco_q8(slot, note, drift_q8[slot]),
-                                             3u);
+            reworkd_trigger_vco_slot(s, slot, note, drift_q8[slot]);
             trig_mask = (uint8_t)(1u << slot);
         }
     } else {
         uint8_t vcos[3];
         reworkd_voice_compute_chord_notes(note, vcos);
-        for (i = 0u; i < 3u; ++i) {
-            if ((s->vco_mute_mask & (1u << i)) == 0u) {
-                s->vco_notes[i] = vcos[i];
-                reworkd_plat_trigger_vco_note_q8(i,
-                                                 reworkd_note_to_vco_q8(i, vcos[i], drift_q8[i]),
-                                                 3u);
-                trig_mask |= (uint8_t)(1u << i);
-            } else {
-                s->vco_notes[i] = REWORKD_NOTE_NONE;
-            }
-        }
+        trig_mask = reworkd_trigger_vcos_notes(s, vcos);
     }
 
     if (trig_mask != 0u) {
@@ -820,12 +761,7 @@ REWORKD_ARP_SEC uint8_t reworkd_voice_note_off(uint8_t rx_ch, uint8_t note) {
             s->vco_notes[ch_off] = REWORKD_NOTE_NONE;
             reworkd_plat_eg_note_off((uint8_t)(1u << ch_off));
         }
-        if (s->vco_notes[0] == REWORKD_NOTE_NONE &&
-            s->vco_notes[1] == REWORKD_NOTE_NONE &&
-            s->vco_notes[2] == REWORKD_NOTE_NONE) {
-            reworkd_dsp_on_note_off();
-        }
-        return 1u;
+        goto check_all_off;
     }
 
     if (rx_ch != base_ch) {
@@ -834,9 +770,7 @@ REWORKD_ARP_SEC uint8_t reworkd_voice_note_off(uint8_t rx_ch, uint8_t note) {
 
     if (s->voice_mode == (uint8_t)VB_VOICE_UNISON) {
         if (s->vco_notes[0] == note) {
-            s->vco_notes[0] = REWORKD_NOTE_NONE;
-            s->vco_notes[1] = REWORKD_NOTE_NONE;
-            s->vco_notes[2] = REWORKD_NOTE_NONE;
+            reworkd_clear_vco_notes(s);
         }
         reworkd_dsp_on_note_off();
         return 0u;
@@ -852,9 +786,7 @@ REWORKD_ARP_SEC uint8_t reworkd_voice_note_off(uint8_t rx_ch, uint8_t note) {
         }
     } else {
         if (s->vco_notes[0] == note) {
-            s->vco_notes[0] = REWORKD_NOTE_NONE;
-            s->vco_notes[1] = REWORKD_NOTE_NONE;
-            s->vco_notes[2] = REWORKD_NOTE_NONE;
+            reworkd_clear_vco_notes(s);
             rel_mask = 0x07u;
         }
     }
@@ -862,6 +794,7 @@ REWORKD_ARP_SEC uint8_t reworkd_voice_note_off(uint8_t rx_ch, uint8_t note) {
     if (rel_mask != 0u) {
         reworkd_plat_eg_note_off(rel_mask);
     }
+check_all_off:
     if (s->vco_notes[0] == REWORKD_NOTE_NONE &&
         s->vco_notes[1] == REWORKD_NOTE_NONE &&
         s->vco_notes[2] == REWORKD_NOTE_NONE) {
@@ -902,6 +835,32 @@ REWORKD_ARP_SEC uint8_t reworkd_vco_assign_hook(uint32_t vco_idx, uint32_t note_
     return 1u;
 }
 
+static REWORKD_ARP_SEC void reworkd_touch_emit_mask(uint16_t mask, uint8_t oct, uint8_t arp_on,
+                                                      uint8_t base_ch, uint8_t is_on) {
+    uint8_t k;
+    if (mask == 0u) {
+        return;
+    }
+    for (k = 0u; k < 16u; ++k) {
+        if ((mask & (uint16_t)(1u << k)) != 0u) {
+            uint8_t note = reworkd_clamp_note_i32(21 + ((int32_t)oct * 12) + (int32_t)k);
+            if (is_on != 0u) {
+                if (arp_on != 0u) {
+                    reworkd_arp_note_on(note, 127u);
+                } else {
+                    reworkd_voice_note_on(base_ch, note, 127u);
+                }
+            } else {
+                if (arp_on != 0u) {
+                    reworkd_arp_note_off(note);
+                } else {
+                    reworkd_voice_note_off(base_ch, note);
+                }
+            }
+        }
+    }
+}
+
 REWORKD_ARP_SEC uint8_t reworkd_touch_arp_ingest(uint16_t touch_mask, uint16_t prev_mask,
                                                  uint8_t ui_mode) {
     reworkd_sram_t *s = reworkd_sram_ptr();
@@ -910,7 +869,8 @@ REWORKD_ARP_SEC uint8_t reworkd_touch_arp_ingest(uint16_t touch_mask, uint16_t p
     uint16_t pressed;
     uint16_t released;
     uint8_t oct;
-    uint8_t k;
+    uint8_t prev_oct;
+    uint8_t base_ch;
 
     reworkd_init_lazy();
 
@@ -924,24 +884,12 @@ REWORKD_ARP_SEC uint8_t reworkd_touch_arp_ingest(uint16_t touch_mask, uint16_t p
     }
 
     oct = (uint8_t)(reworkd_plat_get_touch_octave() & 0x07u);
-    {
-        uint8_t prev_oct = (uint8_t)((s->glob_pending & REWORKD_PEND_TOUCH_OCT_MASK) >>
-                                     REWORKD_PEND_TOUCH_OCT_SHIFT);
-        if (prev_mask != 0u && oct != prev_oct) {
-            uint8_t base_ch = reworkd_plat_get_base_channel();
-            for (k = 0u; k < 16u; ++k) {
-                uint16_t bit = (uint16_t)(1u << k);
-                if ((prev_mask & bit) != 0u) {
-                    uint8_t old_note = reworkd_clamp_note_i32(21 + ((int32_t)prev_oct * 12) + (int32_t)k);
-                    if (arp_on != 0u) {
-                        reworkd_arp_note_off(old_note);
-                    } else {
-                        reworkd_voice_note_off(base_ch, old_note);
-                    }
-                }
-            }
-            prev_mask = 0u;
-        }
+    base_ch = reworkd_plat_get_base_channel();
+    prev_oct = (uint8_t)((s->glob_pending & REWORKD_PEND_TOUCH_OCT_MASK) >>
+                         REWORKD_PEND_TOUCH_OCT_SHIFT);
+    if (prev_mask != 0u && oct != prev_oct) {
+        reworkd_touch_emit_mask(prev_mask, prev_oct, arp_on, base_ch, 0u);
+        prev_mask = 0u;
     }
     s->glob_pending = (uint8_t)((s->glob_pending & (uint8_t)(~REWORKD_PEND_TOUCH_OCT_MASK)) |
                                 ((oct << REWORKD_PEND_TOUCH_OCT_SHIFT) & REWORKD_PEND_TOUCH_OCT_MASK));
@@ -954,34 +902,8 @@ REWORKD_ARP_SEC uint8_t reworkd_touch_arp_ingest(uint16_t touch_mask, uint16_t p
         reworkd_plat_seq_transport(1u);
     }
 
-    if (arp_on != 0u) {
-        for (k = 0u; k < 16u; ++k) {
-            uint16_t bit = (uint16_t)(1u << k);
-            uint8_t midi_note = reworkd_clamp_note_i32(21 + ((int32_t)oct * 12) + (int32_t)k);
-            if ((pressed & bit) != 0u) {
-                reworkd_arp_note_on(midi_note, 127u);
-            }
-            if ((released & bit) != 0u) {
-                reworkd_arp_note_off(midi_note);
-            }
-        }
-    } else {
-        uint8_t base_ch = reworkd_plat_get_base_channel();
-        for (k = 0u; k < 16u; ++k) {
-            uint16_t bit = (uint16_t)(1u << k);
-            if ((released & bit) != 0u) {
-                uint8_t midi_note = reworkd_clamp_note_i32(21 + ((int32_t)oct * 12) + (int32_t)k);
-                reworkd_voice_note_off(base_ch, midi_note);
-            }
-        }
-        for (k = 0u; k < 16u; ++k) {
-            uint16_t bit = (uint16_t)(1u << k);
-            if ((pressed & bit) != 0u) {
-                uint8_t midi_note = reworkd_clamp_note_i32(21 + ((int32_t)oct * 12) + (int32_t)k);
-                reworkd_voice_note_on(base_ch, midi_note, 127u);
-            }
-        }
-    }
+    reworkd_touch_emit_mask(released, oct, arp_on, base_ch, 0u);
+    reworkd_touch_emit_mask(pressed, oct, arp_on, base_ch, 1u);
 
     if (touch_mask != 0u) {
         s->glob_pending |= REWORKD_PEND_TOUCH_ACTIVE;

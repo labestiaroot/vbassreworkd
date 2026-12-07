@@ -56,6 +56,7 @@ function runHostSuite(zigExe) {
     'reworkd_midi_cc.c',
     'reworkd_voice_arp.c',
     'reworkd_dsp_lfo_eg.c',
+    'reworkd_mk2_menu.c',
     'reworkd_host_sim.c'
   ].map((f) => path.join(REWORKD_ROOT, 'src', f));
 
@@ -119,7 +120,7 @@ function runHostSuite(zigExe) {
 
     assert.equal(fs.existsSync(exePath), true, 'Host test binary must exist');
     const output = execFileSync(exePath, [], { encoding: 'utf8' });
-    assert.match(output, /REWORKD firmware C11 host emulation suite PASSED \(7\/7 suites\)/);
+    assert.match(output, /REWORKD firmware C11 host emulation suite PASSED \(8\/8 suites\)/);
     return output.trim();
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -180,7 +181,7 @@ function main() {
   runArmAbiCheck(zigExe);
 
   console.log(`[PASS] ${hostOutput}`);
-  console.log(`[PASS] ARM Cortex-M3 Thumb-2 SRAM ABI check (exact 76 B, zig ${zigVersion})`);
+  console.log(`[PASS] ARM Cortex-M3 Thumb-2 SRAM ABI check (exact 96 B, zig ${zigVersion})`);
 }
 
 main();

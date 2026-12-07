@@ -36,6 +36,12 @@ typedef struct reworkd_sim_ctx {
     uint8_t               ui_mode;
     uint8_t               seq_playing;
     uint8_t               seq_rec_armed;
+    uint8_t               sim_time_4ms;
+    uint8_t               func_led_blink;
+    uint8_t               active_mem_slot;
+    uint16_t              step_leds_mask;
+    uint32_t              stock_button_count;
+    uint32_t              stock_touch_count;
     uint32_t              seq_play_start_count;
     uint32_t              seq_rec_stop_count;
     uint32_t              flash_commit_count;
@@ -73,6 +79,9 @@ void                  reworkd_sim_step_tx(uint8_t note, uint8_t step_idx);
 const char           *reworkd_sim_glob_get_label(uint8_t step_0_15, uint8_t bit_val);
 void                  reworkd_sim_glob_commit(uint16_t new_flags);
 void                  reworkd_sim_main_poll(void);
+void                  reworkd_sim_advance_4ms(reworkd_sim_ctx_t *ctx, uint8_t delta);
+uint8_t               reworkd_sim_button(uint32_t btn_idx, uint32_t pressed);
+uint8_t               reworkd_sim_touch_ui(uint16_t touch_mask);
 
 #ifdef __cplusplus
 }

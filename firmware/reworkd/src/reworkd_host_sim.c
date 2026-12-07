@@ -179,6 +179,7 @@ void reworkd_plat_load_pattern(uint8_t program_idx_0_15) {
         return;
     }
     if (program_idx_0_15 < 8u) {
+        g_sim_ctx->active_mem_slot = program_idx_0_15;
         for (i = 0u; i < 256u; ++i) {
             g_sim_ctx->active_pattern[i] = g_sim_ctx->ram_patterns[program_idx_0_15][i];
         }
@@ -244,6 +245,92 @@ void reworkd_plat_seq_transport(uint8_t cmd) {
             g_sim_ctx->seq_rec_armed = 0u;
             g_sim_ctx->seq_rec_stop_count += 1u;
         }
+    }
+}
+
+uint8_t reworkd_plat_now_4ms(void) {
+    return (g_sim_ctx != NULL) ? g_sim_ctx->sim_time_4ms : 0u;
+}
+
+void reworkd_plat_set_func_led_blink(uint8_t enable) {
+    if (g_sim_ctx != NULL) {
+        g_sim_ctx->func_led_blink = (enable != 0u) ? 1u : 0u;
+    }
+}
+
+void reworkd_plat_set_step_leds(uint16_t mask16) {
+    if (g_sim_ctx != NULL) {
+        g_sim_ctx->step_leds_mask = mask16;
+    }
+}
+
+void reworkd_plat_restore_panel_leds(void) {
+    if (g_sim_ctx != NULL) {
+        g_sim_ctx->step_leds_mask = 0u;
+    }
+}
+
+uint8_t reworkd_plat_get_active_mem_slot(void) {
+    return (g_sim_ctx != NULL) ? (uint8_t)(g_sim_ctx->active_mem_slot & 0x07u) : 0u;
+}
+
+uint8_t *reworkd_plat_get_active_pat_ptr(void) {
+    return (g_sim_ctx != NULL) ? g_sim_ctx->active_pattern : NULL;
+}
+
+uint8_t *reworkd_plat_get_ram_bank_slot_ptr(uint8_t slot_0_7) {
+    return (g_sim_ctx != NULL) ? g_sim_ctx->ram_patterns[slot_0_7 & 0x07u] : NULL;
+}
+
+void reworkd_plat_copy_256b(void *dst, const void *src) {
+    reworkd_plat_copy_raw(dst, src, REWORKD_PATTERN_SIZE_BYTES);
+}
+
+void reworkd_plat_copy_raw(void *dst, const void *src, uint32_t len) {
+    uint8_t *d = (uint8_t *)dst;
+    const uint8_t *s = (const uint8_t *)src;
+    uint32_t i;
+    if (d == NULL || s == NULL) {
+        return;
+    }
+    for (i = 0u; i < len; ++i) {
+        d[i] = s[i];
+    }
+}
+
+uint8_t reworkd_plat_get_ui_mode(void) {
+    return (g_sim_ctx != NULL) ? g_sim_ctx->ui_mode : 0u;
+}
+
+uint16_t reworkd_plat_get_touch_shadow(void) {
+    return (g_sim_ctx != NULL) ? g_sim_ctx->prev_touch_mask : 0u;
+}
+
+void reworkd_plat_set_touch_shadow(uint16_t mask) {
+    if (g_sim_ctx != NULL) {
+        g_sim_ctx->prev_touch_mask = mask;
+    }
+}
+
+void reworkd_plat_stock_touch_led(uint16_t mask) {
+    if (g_sim_ctx != NULL) {
+        g_sim_ctx->step_leds_mask = mask;
+    }
+}
+
+void reworkd_plat_stock_touch(uint16_t touch_mask, uint8_t extra) {
+    (void)extra;
+    if (g_sim_ctx != NULL) {
+        g_sim_ctx->prev_touch_mask = touch_mask;
+        g_sim_ctx->stock_touch_count += 1u;
+    }
+}
+
+void reworkd_plat_stock_button(uint32_t btn_idx, uint32_t pressed) {
+    (void)btn_idx;
+    (void)pressed;
+    if (g_sim_ctx != NULL) {
+        g_sim_ctx->stock_button_count += 1u;
     }
 }
 
@@ -323,5 +410,19 @@ void reworkd_sim_glob_commit(uint16_t new_flags) {
 }
 
 void reworkd_sim_main_poll(void) {
-    reworkd_service_deferred_flash();
+    reworkd_ui_on_main_tick();
+}
+
+void reworkd_sim_advance_4ms(reworkd_sim_ctx_t *ctx, uint8_t delta) {
+    if (ctx != NULL) {
+        ctx->sim_time_4ms = (uint8_t)(ctx->sim_time_4ms + delta);
+    }
+}
+
+uint8_t reworkd_sim_button(uint32_t btn_idx, uint32_t pressed) {
+    return reworkd_ui_on_button_event(btn_idx, pressed);
+}
+
+uint8_t reworkd_sim_touch_ui(uint16_t touch_mask) {
+    return reworkd_ui_on_touch_event(touch_mask, 0u);
 }

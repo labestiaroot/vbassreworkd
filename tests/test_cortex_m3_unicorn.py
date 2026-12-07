@@ -4,9 +4,9 @@ ARM Cortex-M3 (Toshiba TMPM330) Binary Emulator Test Suite using Unicorn Engine.
 
 Loads the compiled and patched firmware binary `build/volca_bass_reworkd.bin`
 (65,536 B) into an emulated Cortex-M3 (`UC_ARCH_ARM`, `UC_MODE_THUMB | UC_MODE_MCLASS`)
-and executes real Thumb-2 machine instructions byte-for-byte across 8 scenarios
-(T-EMU-01..T-EMU-08) to verify hooks, trampolines, registers, stack headroom,
-SRAM/Flash protection, and O(1) DSP ISR latency.
+and executes real Thumb-2 machine instructions byte-for-byte across 9 scenarios
+(T-EMU-01..T-EMU-09) to verify hooks, 18 trampolines, registers, stack headroom,
+SRAM/Flash protection, Live Mk2 Menu, per-memory 0xE0..0xEF, and O(1) DSP ISR latency.
 """
 
 from __future__ import annotations
@@ -79,10 +79,10 @@ BITBAND_SIZE = 0x01000000  # 16 MB
 SYS_BUS_BASE = 0xE000E000
 SYS_BUS_SIZE = 0x00002000  # 8 KB NVIC/SCB
 
-# REWORKD Fixed Addresses
+# REWORKD Fixed Addresses (96 B SRAM: 0x20001BB4..0x20001C13, 1,004 B MSP stack below 0x20002000)
 REWORKD_CAVE_START = 0x0000B800
 REWORKD_SRAM_BASE = 0x20001BB4
-REWORKD_SRAM_SIZE = 76
+REWORKD_SRAM_SIZE = 96
 REWORKD_SRAM_MAGIC = 0x5257
 REWORKD_NOTE_NONE = 0xFF
 
@@ -266,6 +266,8 @@ class Tmpm330Emulator:
         vel_cfg, lfo_cfg, lfo_cutoff_depth, lfo_amp_depth, lfo_phase_hi = raw[0x3C:0x41]
         mod_wheel, cutoff_cc74, reso_cc71, seq_swing, seq_vel_default, step_edit_idx, glob_pending = raw[0x41:0x48]
         ext_status = struct.unpack_from("<I", raw, 0x48)[0]
+        mk2_flags, mk2_func_t4ms, mk2_held_pad, mk2_hold_t4ms = raw[0x4C:0x50]
+        mk2_undo_snap = list(raw[0x50:0x60])
         return {
             "magic": magic,
             "voice_mode": voice_mode,
@@ -300,6 +302,11 @@ class Tmpm330Emulator:
             "step_edit_idx": step_edit_idx,
             "glob_pending": glob_pending,
             "ext_status": ext_status,
+            "mk2_flags": mk2_flags,
+            "mk2_func_t4ms": mk2_func_t4ms,
+            "mk2_held_pad": mk2_held_pad,
+            "mk2_hold_t4ms": mk2_hold_t4ms,
+            "mk2_undo_snap": mk2_undo_snap,
         }
 
     def _install_hooks(self) -> None:
@@ -430,6 +437,22 @@ class Tmpm330Emulator:
             self._record_callee("FUN_00001054", 0x1054, str4=text, ptr=ptr, pos=r1, len=r2)
             self._simulate_bx_lr()
 
+        # FUN_000017fc(a0, led_id, enable)
+        def h_17fc() -> None:
+            a0 = self.uc.reg_read(UC_ARM_REG_R0)
+            led_id = self.uc.reg_read(UC_ARM_REG_R1)
+            enable = self.uc.reg_read(UC_ARM_REG_R2)
+            self._record_callee("FUN_000017fc", 0x17FC, a0=a0, led_id=led_id, enable=enable)
+            self._simulate_bx_lr()
+
+        # FUN_00001848(a0, a1, mask16)
+        def h_1848() -> None:
+            a0 = self.uc.reg_read(UC_ARM_REG_R0)
+            a1 = self.uc.reg_read(UC_ARM_REG_R1)
+            mask = self.uc.reg_read(UC_ARM_REG_R2) & 0xFFFF
+            self._record_callee("FUN_00001848", 0x1848, a0=a0, a1=a1, mask16=mask)
+            self._simulate_bx_lr()
+
         # FUN_00001bcc(byte)
         def h_1bcc() -> None:
             b = self.uc.reg_read(UC_ARM_REG_R0) & 0xFF
@@ -530,6 +553,8 @@ class Tmpm330Emulator:
             0x000009C4: h_09c4,
             0x00000E2E: h_0e2e,
             0x00001054: h_1054,
+            0x000017FC: h_17fc,
+            0x00001848: h_1848,
             0x00001BCC: h_1bcc,
             0x000024EC: make_void_stub(0x24EC, "FUN_000024ec"),
             0x00002FB4: h_2fb4,
@@ -539,6 +564,7 @@ class Tmpm330Emulator:
             0x00004314: h_4314,
             0x000044D8: h_44d8,
             0x00004728: make_void_stub(0x4728, "FUN_00004728"),
+            0x000048C4: make_void_stub(0x48C4, "FUN_000048c4"),
             0x00004D10: h_4d10,
             0x000053F8: h_53f8,
             0x00005594: make_void_stub(0x5594, "FUN_00005594"),
@@ -1098,16 +1124,17 @@ def test_emu_06_remaining_hooks(emu: Tmpm330Emulator) -> Dict[str, Any]:
     assert sram_4d["arp_count"] == 0, "Race B injected phantom note"
     assert len(emu.events_named("FUN_00007d58")) == 0
     assert emu.read_u16(RAM_TOUCH_STATE + 0x14) == 0x0400, "Race B touch_shadow mismatch"
-    assert (sram_4d["glob_pending"] & 0x08) == 0, "Race B did not clear LOCKOUT"
+    assert (sram_4d["glob_pending"] & 0x08) == 0x08, "Race B must keep LOCKOUT while pad 11 is still resting"
 
-    # Lift 0x0000 and press 0x0001 -> plays immediately
+    # Lift 0x0000 clears LOCKOUT, then press 0x0001 -> plays immediately
     sp_b, sp_a = emu.run_range(0x00001A51, 0x00001A54, regs={UC_ARM_REG_R0: 0x0000, UC_ARM_REG_R1: 0})
     assert sp_a == sp_b
+    assert (emu.read_reworkd_sram()["glob_pending"] & 0x08) == 0, "Race B lift 0x0000 did not clear LOCKOUT"
     sp_b, sp_a = emu.run_range(0x00001A51, 0x00001A54, regs={UC_ARM_REG_R0: 0x0001, UC_ARM_REG_R1: 0})
     assert sp_a == sp_b
     assert emu.read_reworkd_sram()["arp_count"] == 1, "Post-Race-B press 0x0001 did not play"
 
-    # 4e: Panel Button Combo HOLD REC + TAP PLAY + Stock Non-Interference
+    # 4e: Removed HOLD REC + TAP PLAY passes through to stock + Latch-on-Play Stop Flush
     emu.reset_sram()
     emu.seed_glob_record(flags=0x0061, midi_ch=0)
     emu.call_fn(0x00003AE8, (0, 80, 127))  # Arp ON
@@ -1118,11 +1145,10 @@ def test_emu_06_remaining_hooks(emu: Tmpm330Emulator) -> Dict[str, Any]:
     emu.clear_trace()
     sp_b, sp_a = emu.run_range(0x00001AA9, 0x00001AAC, regs={UC_ARM_REG_R0: 2, UC_ARM_REG_R1: 1})
     assert sp_a == sp_b, "HOLD REC + TAP PLAY SP mismatch"
-    assert len(emu.events_named("FUN_00006230")) == 1, "Combo did not revert REC via FUN_00006230"
-    assert emu.read_u8(RAM_SYNTH_STATE + 0x60) == 0, "Combo did not revert synth[0x60] to 0"
-    assert len(emu.events_named("FUN_00007ac8")) == 0, "Combo unexpectedly called stock FUN_00007ac8"
-    assert [e["str4"] for e in emu.events_named("FUN_00001054")] == ["Ltc1"]
-    assert (emu.read_reworkd_sram()["arp_cfg"] & 0x40) == 0x40
+    assert len(emu.events_named("FUN_00006230")) == 0, "Removed combo unexpectedly called FUN_00006230"
+    assert len(emu.events_named("FUN_00007ac8")) == 1, "HOLD REC + TAP PLAY did not pass through to FUN_00007ac8"
+    assert (emu.read_reworkd_sram()["arp_cfg"] & 0x40) == 0, "Removed combo unexpectedly toggled Latch"
+    emu.write_u8(RAM_SYNTH_STATE + 0x64, 0)
 
     # Stock non-interference: FUNC+PLAY, FUNC+REC, normal PLAY -> all call stock FUN_00007ac8
     for mask_val, btn in ((0x0084, 2), (0x0088, 3), (0x0004, 2)):
@@ -1132,7 +1158,9 @@ def test_emu_06_remaining_hooks(emu: Tmpm330Emulator) -> Dict[str, Any]:
         assert sp_a == sp_b
         assert len(emu.events_named("FUN_00007ac8")) == 1, f"Non-combo mask={mask_val:#06x} skipped FUN_00007ac8"
 
-    # Latch-on-Play stop flush: playing=1, latch a note, then PLAY stops -> arp_count == 0
+    # Latch-on-Play stop flush: enable Latch via CC 84=127, playing=1, latch a note, then PLAY stops -> arp_count == 0
+    emu.call_fn(0x00003AE8, (0, 84, 127))
+    assert (emu.read_reworkd_sram()["arp_cfg"] & 0x40) == 0x40
     emu.write_u8(RAM_SYNTH_STATE + 0x64, 1)
     emu.call_fn(0x00003BFA, (0, 48, 100))
     emu.call_fn(0x00003C18, (0, 48))
@@ -1145,16 +1173,8 @@ def test_emu_06_remaining_hooks(emu: Tmpm330Emulator) -> Dict[str, Any]:
     assert emu.read_u8(RAM_SYNTH_STATE + 0x64) == 0
     assert emu.read_reworkd_sram()["arp_count"] == 0, "Stop via PLAY button did not flush latched notes"
 
-    # Repeat HOLD REC + TAP PLAY -> Ltc0 and arp_cfg & 0x40 == 0
-    emu.write_u16(RAM_PANEL_STATE + 0xA6, 0x0008)
-    emu.write_u8(RAM_SYNTH_STATE + 0x60, 1)
-    emu.clear_trace()
-    sp_b, sp_a = emu.run_range(0x00001AA9, 0x00001AAC, regs={UC_ARM_REG_R0: 2, UC_ARM_REG_R1: 1})
-    assert sp_a == sp_b
-    assert len(emu.events_named("FUN_00006230")) == 1
-    assert emu.read_u8(RAM_SYNTH_STATE + 0x60) == 0
-    assert len(emu.events_named("FUN_00007ac8")) == 0
-    assert [e["str4"] for e in emu.events_named("FUN_00001054")] == ["Ltc0"]
+    # Disable Latch via CC 84=0 -> arp_cfg & 0x40 == 0
+    emu.call_fn(0x00003AE8, (0, 84, 0))
     assert (emu.read_reworkd_sram()["arp_cfg"] & 0x40) == 0
 
     # 4f: Arp-Rec-16 end-to-end binary execution
@@ -1398,7 +1418,187 @@ def test_emu_08_hardware_protection(emu: Tmpm330Emulator) -> Dict[str, Any]:
         "stackUsedMaxBytes": stack_used_max,
         "stackRemainingAboveGuardBytes": emu.min_sp - SP_MIN_SAFE_GUARD,
         "psocWriteTrapVerified": trapped,
-        "freeStackHeadroomBytes": SP_INIT - stack_used_max - 0x20001C00,
+        "freeStackHeadroomBytes": SP_INIT - stack_used_max - (REWORKD_SRAM_BASE + REWORKD_SRAM_SIZE),
+    }
+
+
+def decode_thumb2_branch_target(fw_bytes: bytes, from_addr: int) -> Tuple[int, bool]:
+    hw1, hw2 = struct.unpack_from("<HH", fw_bytes, from_addr)
+    if (hw1 & 0xF800) != 0xF000:
+        raise AssertionError(f"Expected Thumb-2 branch hw1 at {from_addr:#06x}, got {hw1:#06x}")
+    if (hw2 & 0xD000) == 0xD000:
+        is_link = True
+    elif (hw2 & 0xD000) == 0x9000:
+        is_link = False
+    else:
+        raise AssertionError(f"Expected Thumb-2 BL/B.W hw2 at {from_addr:#06x}, got {hw2:#06x}")
+    s = (hw1 >> 10) & 1
+    imm10 = hw1 & 0x3FF
+    j1 = (hw2 >> 13) & 1
+    j2 = (hw2 >> 11) & 1
+    imm11 = hw2 & 0x7FF
+    i1 = (j1 ^ s) ^ 1
+    i2 = (j2 ^ s) ^ 1
+    offset = (s << 24) | (i1 << 23) | (i2 << 22) | (imm10 << 12) | (imm11 << 1)
+    if s != 0:
+        offset -= 1 << 25
+    return (from_addr + 4 + offset), is_link
+
+
+def test_emu_09_mk2_menu_and_per_memory_save(emu: Tmpm330Emulator) -> Dict[str, Any]:
+    # 1. Verify all 18 fixed-slot trampolines (incl. 0x4942 -> 0xB840 and 0x4B58 -> 0xB844)
+    expected_trampolines = [
+        (0x0868, 0xB800, True),
+        (0x08BA, 0xB804, True),
+        (0x1FE0, 0xB808, True),
+        (0x2248, 0xB80C, True),
+        (0x2268, 0xB810, True),
+        (0x2D34, 0xB814, True),
+        (0x2E20, 0xB818, True),
+        (0x3BB6, 0xB81C, True),
+        (0x3BFA, 0xB820, False),
+        (0x3C18, 0xB824, False),
+        (0x51AA, 0xB828, True),
+        (0x53B8, 0xB82C, True),
+        (0x53D4, 0xB830, True),
+        (0x1A50, 0xB834, True),
+        (0xA2D8, 0xB838, True),
+        (0x1AA8, 0xB83C, True),
+        (0x4942, 0xB840, True),
+        (0x4B58, 0xB844, True),
+    ]
+    assert len(expected_trampolines) == 18
+    for src_addr, dst_addr, exp_link in expected_trampolines:
+        decoded_target, is_link = decode_thumb2_branch_target(emu.fw_bytes, src_addr)
+        assert decoded_target == dst_addr and is_link == exp_link, (
+            f"Trampoline {src_addr:#06x} -> {decoded_target:#06x} (link={is_link}) != {dst_addr:#06x} (link={exp_link})"
+        )
+
+    # 2. Setup SRAM, active pattern M2 (slot 1), TMRB9 4ms tick counter (0x20000214), seq_playing = 1
+    emu.reset_sram()
+    emu.seed_glob_record(flags=0x0061, midi_ch=0)
+    emu.call_fn(0x00003AE8, (0, 14, 0))  # Lazy init -> Unison
+    emu.write_u8(RAM_TOUCH_STATE + 0x0F, 0x00)     # ui_mode = Play
+    emu.write_u16(RAM_TOUCH_STATE + 0x14, 0x0000)  # touch_shadow = 0
+    emu.write_u8(RAM_SYNTH_STATE + 0x5B, 1)        # active_mem_slot = 1 (M2)
+    emu.write_u8(RAM_SYNTH_STATE + 0x64, 1)        # seq_playing = 1 (deferred flash guard)
+    emu.write_u32(0x20000214, 0)                   # TMRB9 >> 3 == 0
+
+    sentinel_f0_fb = bytes(range(0xA0, 0xAC))
+    emu.uc.mem_write(RAM_ACTIVE_PAT + 0xF0, sentinel_f0_fb)
+
+    # 3. Double-tap FUNC (btn_idx = 7) at 0x1AA8
+    emu.clear_trace()
+    sp_b, sp_a = emu.run_range(0x00001AA9, 0x00001AAC, regs={UC_ARM_REG_R0: 7, UC_ARM_REG_R1: 1})
+    assert sp_a == sp_b
+    sp_b, sp_a = emu.run_range(0x00001AA9, 0x00001AAC, regs={UC_ARM_REG_R0: 7, UC_ARM_REG_R1: 0})
+    assert sp_a == sp_b
+    assert len(emu.events_named("FUN_00007ac8")) == 2, "Tap #1 FUNC did not pass to stock"
+    assert (emu.read_reworkd_sram()["mk2_flags"] & 0x02) != 0, "FUNC_ARMED not set after Tap #1"
+
+    emu.write_u32(0x20000214, 20 << 3)  # +20 ticks (80 ms <= 88 ticks)
+    emu.clear_trace()
+    sp_b, sp_a = emu.run_range(0x00001AA9, 0x00001AAC, regs={UC_ARM_REG_R0: 7, UC_ARM_REG_R1: 1})
+    assert sp_a == sp_b
+    assert len(emu.events_named("FUN_00007ac8")) == 0, "Tap #2 FUNC press was not swallowed"
+    sram = emu.read_reworkd_sram()
+    assert (sram["mk2_flags"] & 0x01) != 0, "MENU_OPEN not set on double-tap FUNC"
+    blink_on = emu.events_named("FUN_000017fc")
+    assert len(blink_on) == 1 and blink_on[0]["enable"] == 1, f"FUNC blink ON missing: {blink_on}"
+    assert [e["str4"] for e in emu.events_named("FUN_00001054")] == ["Mh2 "]
+
+    sp_b, sp_a = emu.run_range(0x00001AA9, 0x00001AAC, regs={UC_ARM_REG_R0: 7, UC_ARM_REG_R1: 0})
+    assert sp_a == sp_b
+    assert len(emu.events_named("FUN_00007ac8")) == 0, "Tap #2 FUNC release was not swallowed"
+
+    # 4. Tap Pad 8 (Poly3)
+    emu.clear_trace()
+    sp_b, sp_a = emu.run_range(0x00001A51, 0x00001A54, regs={UC_ARM_REG_R0: 0x0080, UC_ARM_REG_R1: 0})
+    assert sp_a == sp_b
+    sp_b, sp_a = emu.run_range(0x00001A51, 0x00001A54, regs={UC_ARM_REG_R0: 0x0000, UC_ARM_REG_R1: 0})
+    assert sp_a == sp_b
+    assert emu.read_reworkd_sram()["voice_mode"] == 1, "Tap Pad 8 did not cycle to Poly3"
+    assert [e["str4"] for e in emu.events_named("FUN_00001054")] == ["PLy3"]
+    assert (emu.events_named("FUN_00001848")[-1]["mask16"] & 0x0080) != 0, "Pad 8 LED not lit"
+
+    # 5. Hold-to-Peek Pad 4 (>= 75 ticks at 0x20000214) -> shows "d 16" without mutation!
+    emu.clear_trace()
+    sp_b, sp_a = emu.run_range(0x00001A51, 0x00001A54, regs={UC_ARM_REG_R0: 0x0008, UC_ARM_REG_R1: 0})
+    assert sp_a == sp_b
+    emu.write_u32(0x20000214, (20 + 75) << 3)  # +75 ticks (300 ms)
+    sp_b, sp_a = emu.run_range(0x00002E21, 0x00002E24)  # Main Tick -> reworkd_ui_on_main_tick
+    assert sp_a == sp_b
+    assert [e["str4"] for e in emu.events_named("FUN_00001054")] == ["d 16"]
+    assert (emu.read_reworkd_sram()["mk2_flags"] & 0x10) != 0, "PAD_PEEKED not set"
+
+    sp_b, sp_a = emu.run_range(0x00001A51, 0x00001A54, regs={UC_ARM_REG_R0: 0x0000, UC_ARM_REG_R1: 0})
+    assert sp_a == sp_b
+    assert (emu.read_reworkd_sram()["arp_div"] & 0x07) == 3, "Hold-to-Peek Pad 4 mutated arp_div!"
+
+    # 6. REC (btn_idx = 3) saves 'M','2' + XOR into 0x20001AB4+0xE0 & ram_patterns[1], leaves 0xF0..0xFB intact
+    emu.clear_trace()
+    sp_b, sp_a = emu.run_range(0x00001AA9, 0x00001AAC, regs={UC_ARM_REG_R0: 3, UC_ARM_REG_R1: 1})
+    assert sp_a == sp_b
+    sram_after_rec = emu.read_reworkd_sram()
+    assert (sram_after_rec["mk2_flags"] & 0x01) == 0, "REC did not exit menu"
+    assert (sram_after_rec["glob_pending"] & 0x01) == 0x01, "REC did not defer flash save while playing"
+    assert len(emu.events_named("FUN_00007534")) == 0, "REC committed flash while seq_playing == 1"
+    assert [e["str4"] for e in emu.events_named("FUN_00001054")] == ["S M2"]
+    assert emu.events_named("FUN_000017fc")[-1]["enable"] == 0, "FUNC blink not disabled on REC exit"
+
+    active_e0 = bytes(emu.uc.mem_read(RAM_ACTIVE_PAT + 0xE0, 16))
+    slot1_addr = RAM_PATTERN_BANK + 1 * 256
+    slot1_e0 = bytes(emu.uc.mem_read(slot1_addr + 0xE0, 16))
+    assert active_e0[:2] == b"M2" and active_e0 == slot1_e0, f"M2 block mismatch: active={active_e0!r} slot1={slot1_e0!r}"
+    xr = 0
+    for b in slot1_e0[:15]:
+        xr ^= b
+    assert xr == slot1_e0[15], "M2 XOR checksum invalid"
+    assert bytes(emu.uc.mem_read(RAM_ACTIVE_PAT + 0xF0, 12)) == sentinel_f0_fb, "0xF0..0xFB clobbered in active_pat"
+    assert bytes(emu.uc.mem_read(slot1_addr + 0xF0, 12)) == sentinel_f0_fb, "0xF0..0xFB clobbered in ram_patterns[1]"
+
+    # Stop sequencer -> Main Tick services deferred Flash save
+    emu.write_u8(RAM_SYNTH_STATE + 0x64, 0)
+    emu.clear_trace()
+    sp_b, sp_a = emu.run_range(0x00002E21, 0x00002E24)
+    assert sp_a == sp_b
+    assert len(emu.events_named("FUN_00007534")) == 1, "Deferred flash save not serviced when stopped"
+    assert (emu.read_reworkd_sram()["glob_pending"] & 0x01) == 0
+
+    # 7. Switch to Unison, then execute 0x4B58 -> 0xB844 load hook to restore Poly3 cleanly
+    emu.call_fn(0x00003AE8, (0, 14, 0))  # Unison
+    assert emu.read_reworkd_sram()["voice_mode"] == 0
+    emu.clear_trace()
+    sp_b, sp_a = emu.run_range(
+        0x00004B59,
+        0x00004B5C,
+        regs={UC_ARM_REG_R0: RAM_ACTIVE_PAT, UC_ARM_REG_R1: slot1_addr, UC_ARM_REG_R2: 256},
+    )
+    assert sp_a == sp_b, "0x4B58 load hook SP mismatch"
+    assert 0x0000B844 in emu.executed_addrs, "0x4B58 did not jump to 0xB844"
+    assert emu.read_reworkd_sram()["voice_mode"] == 1, "0x4B58 load hook did not restore Poly3"
+
+    # 8. Switch to Multi-3Ch, then execute 0x4942 -> 0xB840 save hook into slot 2
+    emu.call_fn(0x00003AE8, (0, 14, 127))  # Multi-3Ch (6)
+    slot2_addr = RAM_PATTERN_BANK + 2 * 256
+    emu.clear_trace()
+    sp_b, sp_a = emu.run_range(
+        0x00004943,
+        0x00004946,
+        regs={UC_ARM_REG_R0: slot2_addr, UC_ARM_REG_R1: RAM_ACTIVE_PAT, UC_ARM_REG_R2: 256},
+    )
+    assert sp_a == sp_b, "0x4942 save hook SP mismatch"
+    assert 0x0000B840 in emu.executed_addrs, "0x4942 did not jump to 0xB840"
+    slot2_e0 = bytes(emu.uc.mem_read(slot2_addr + 0xE0, 16))
+    assert slot2_e0[:2] == b"M2" and slot2_e0[2] == 6, f"0x4942 save hook failed: {slot2_e0!r}"
+
+    return {
+        "trampolineCount": len(expected_trampolines),
+        "menuOpenedDoubleTap": True,
+        "holdPeekNoMutation": True,
+        "m2SaveHex": slot1_e0.hex(),
+        "loadHook0x4b58RestoredVoiceMode": 1,
+        "saveHook0x4942VoiceMode": slot2_e0[2],
     }
 
 
@@ -1421,6 +1621,7 @@ def run_all(bin_path: Path = DEFAULT_FW_BIN_PATH) -> Dict[str, Any]:
         ("T-EMU-06", "Start/Stop/Tick/Touch/StepTX/VCO/EG Hooks", test_emu_06_remaining_hooks),
         ("T-EMU-07", "DSP ISR Fast 0xA2D8 -> 0xB838", test_emu_07_dsp_isr_fast),
         ("T-EMU-08", "Hardware Flash/SRAM/Stack Protection", test_emu_08_hardware_protection),
+        ("T-EMU-09", "Mk2 Menu, 18 Trampolines & Per-Memory 0xE0..0xEF", test_emu_09_mk2_menu_and_per_memory_save),
     ]
 
     results: List[Dict[str, Any]] = []

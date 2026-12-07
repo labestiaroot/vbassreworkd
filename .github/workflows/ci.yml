@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  host-and-cleanroom:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Zig
+        uses: mlugg/setup-zig@v2
+        with:
+          version: '0.17.1'
+
+      - name: Run Host C11 Tests & ARM Cortex-M3 SRAM ABI Check (96 B)
+        run: npm test
+
+      - name: CLI & Python Syntax Check
+        run: |
+          node scripts/build-reworkd.mjs --help
+          python3 -m py_compile tests/test_cortex_m3_unicorn.py
+
+      - name: Clean-Room Hygiene Check
+        shell: bash
+        run: |
+          set -euo pipefail
+          BAD_FILES="$(git ls-files | grep -E '(\.(bin|wav|elf|a)$|^build/)' || true)"
+          if [ -n "$BAD_FILES" ]; then
+            echo "ERROR: Forbidden binary/build artifacts tracked in git:"
+            echo "$BAD_FILES"
+            exit 1
+          fi
+          if git grep -nE 'volca-bass-atlas|ROOT22|C:\\Users' -- . ':!.github/workflows/ci.yml'; then
+            echo "ERROR: Forbidden workspace/proprietary references found in tracked files."
+            exit 1
+          fi
+          echo "Clean-room hygiene check PASSED."

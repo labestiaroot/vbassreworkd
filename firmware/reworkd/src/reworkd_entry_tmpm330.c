@@ -9,6 +9,7 @@ typedef void     (*fn_v_u32_t)(uint32_t);
 typedef void     (*fn_v_u32_u32_t)(uint32_t, uint32_t);
 typedef void     (*fn_v_u32_u32_u32_t)(uint32_t, uint32_t, uint32_t);
 typedef void     (*fn_v_p_u32_u32_t)(const void *, uint32_t, uint32_t);
+typedef void     (*fn_v_p_cp_u32_t)(void *, const void *, uint32_t);
 typedef uint32_t (*fn_u32_v_t)(void);
 typedef uint32_t (*fn_u32_u32_u32_u32_t)(uint32_t, uint32_t, uint32_t);
 typedef void     (*fn_v_v_t)(void);
@@ -20,6 +21,8 @@ typedef void     (*fn_v_u16_u8_t)(uint16_t, uint8_t);
 #define STOCK_FUN_000009C4   STOCK_FN(0x000009C4u, fn_u32_v_t)
 #define STOCK_FUN_00000E2E   STOCK_FN(0x00000E2Eu, fn_v_u32_u32_u32_t)
 #define STOCK_FUN_00001054   STOCK_FN(0x00001054u, fn_v_p_u32_u32_t)
+#define STOCK_FUN_000017FC   STOCK_FN(0x000017FCu, fn_v_u32_u32_u32_t)
+#define STOCK_FUN_00001848   STOCK_FN(0x00001848u, fn_v_u32_u32_u32_t)
 #define STOCK_FUN_00001BCC   STOCK_FN(0x00001BCCu, fn_v_u32_t)
 #define STOCK_FUN_000024EC   STOCK_FN(0x000024ECu, fn_v_v_t)
 #define STOCK_FUN_00002FB4   STOCK_FN(0x00002FB4u, fn_v_v_t)
@@ -29,6 +32,7 @@ typedef void     (*fn_v_u16_u8_t)(uint16_t, uint8_t);
 #define STOCK_FUN_00004314   STOCK_FN(0x00004314u, fn_v_u32_u32_t)
 #define STOCK_FUN_000044D8   STOCK_FN(0x000044D8u, fn_v_u32_t)
 #define STOCK_FUN_00004728   STOCK_FN(0x00004728u, fn_v_v_t)
+#define STOCK_FUN_000048C4   STOCK_FN(0x000048C4u, fn_v_v_t)
 #define STOCK_FUN_00004D10   STOCK_FN(0x00004D10u, fn_u32_u32_u32_u32_t)
 #define STOCK_FUN_000053F8   STOCK_FN(0x000053F8u, fn_v_u32_t)
 #define STOCK_FUN_00005594   STOCK_FN(0x00005594u, fn_v_v_t)
@@ -40,8 +44,9 @@ typedef void     (*fn_v_u16_u8_t)(uint16_t, uint8_t);
 #define STOCK_FUN_00007534   STOCK_FN(0x00007534u, fn_v_u32_t)
 #define STOCK_FUN_00007AC8   STOCK_FN(0x00007AC8u, fn_v_u32_u32_t)
 #define STOCK_FUN_00007D58   STOCK_FN(0x00007D58u, fn_v_u16_u8_t)
+#define STOCK_FUN_0000A068   STOCK_FN(0x0000A068u, fn_v_p_cp_u32_t)
 
-#define REWORKD_TEXT_SEC __attribute__((section(".reworkd.init_glob")))
+#define REWORKD_TEXT_SEC
 
 /* ------------------------------------------------------------------------- */
 /* TMPM330 Hardware Platform Bridge Implementation                           */
@@ -51,24 +56,22 @@ REWORKD_TEXT_SEC void reworkd_plat_midi_tx_byte(uint8_t byte) {
     STOCK_FUN_00001BCC((uint32_t)byte);
 }
 
-REWORKD_TEXT_SEC void reworkd_plat_midi_tx_note_on(uint8_t ch, uint8_t note, uint8_t vel) {
+static REWORKD_TEXT_SEC void reworkd_plat_midi_tx_3b(uint8_t status, uint8_t d1, uint8_t d2) {
     volatile uint8_t *tx_guard = (volatile uint8_t *)REWORKD_RAM_MIDI_TX_EN_ADDR;
     volatile uint8_t *uart_tx_en = (volatile uint8_t *)(REWORKD_RAM_UART_PARSER_ADDR + 0x26u);
     if (*tx_guard != 0u && *uart_tx_en != 0u) {
-        STOCK_FUN_00001BCC((uint32_t)(0x90u | (ch & 0x0Fu)));
-        STOCK_FUN_00001BCC((uint32_t)(note & 0x7Fu));
-        STOCK_FUN_00001BCC((uint32_t)(vel & 0x7Fu));
+        STOCK_FUN_00001BCC((uint32_t)status);
+        STOCK_FUN_00001BCC((uint32_t)(d1 & 0x7Fu));
+        STOCK_FUN_00001BCC((uint32_t)(d2 & 0x7Fu));
     }
 }
 
+REWORKD_TEXT_SEC void reworkd_plat_midi_tx_note_on(uint8_t ch, uint8_t note, uint8_t vel) {
+    reworkd_plat_midi_tx_3b((uint8_t)(0x90u | (ch & 0x0Fu)), note, vel);
+}
+
 REWORKD_TEXT_SEC void reworkd_plat_midi_tx_note_off(uint8_t ch, uint8_t note) {
-    volatile uint8_t *tx_guard = (volatile uint8_t *)REWORKD_RAM_MIDI_TX_EN_ADDR;
-    volatile uint8_t *uart_tx_en = (volatile uint8_t *)(REWORKD_RAM_UART_PARSER_ADDR + 0x26u);
-    if (*tx_guard != 0u && *uart_tx_en != 0u) {
-        STOCK_FUN_00001BCC((uint32_t)(0x80u | (ch & 0x0Fu)));
-        STOCK_FUN_00001BCC((uint32_t)(note & 0x7Fu));
-        STOCK_FUN_00001BCC(0u);
-    }
+    reworkd_plat_midi_tx_3b((uint8_t)(0x80u | (ch & 0x0Fu)), note, 0u);
 }
 
 REWORKD_TEXT_SEC uint8_t reworkd_plat_get_base_channel(void) {
@@ -163,9 +166,6 @@ REWORKD_TEXT_SEC void reworkd_plat_eg_note_off(uint8_t vco_mask) {
 
 REWORKD_TEXT_SEC void reworkd_plat_load_pattern(uint8_t program_idx_0_15) {
     const uint8_t *src;
-    volatile uint8_t *dst = (volatile uint8_t *)REWORKD_RAM_ACTIVE_PAT_ADDR;
-    uint32_t i;
-
     if (program_idx_0_15 < 8u) {
         src = (const uint8_t *)(REWORKD_RAM_PATTERN_BANK_ADDR +
                                 ((uint32_t)program_idx_0_15 * REWORKD_PATTERN_SIZE_BYTES));
@@ -175,10 +175,7 @@ REWORKD_TEXT_SEC void reworkd_plat_load_pattern(uint8_t program_idx_0_15) {
     } else {
         return;
     }
-
-    for (i = 0u; i < REWORKD_PATTERN_SIZE_BYTES; ++i) {
-        dst[i] = src[i];
-    }
+    STOCK_FUN_0000A068((void *)REWORKD_RAM_ACTIVE_PAT_ADDR, src, REWORKD_PATTERN_SIZE_BYTES);
 }
 
 REWORKD_TEXT_SEC void reworkd_plat_set_active_step_mask(uint16_t group_clear_mask, uint16_t group_set_bits) {
@@ -237,6 +234,43 @@ REWORKD_TEXT_SEC void reworkd_plat_seq_transport(uint8_t cmd) {
     }
 }
 
+REWORKD_TEXT_SEC uint8_t reworkd_plat_now_4ms(void) {
+    volatile const uint32_t *tmrb9 = (volatile const uint32_t *)(0x20000208u + 0x0Cu);
+    return (uint8_t)((*tmrb9) >> 3u);
+}
+
+REWORKD_TEXT_SEC void reworkd_plat_set_func_led_blink(uint8_t enable) {
+    STOCK_FUN_000017FC(3u, 0x27u, (enable != 0u) ? 1u : 0u);
+}
+
+REWORKD_TEXT_SEC void reworkd_plat_set_step_leds(uint16_t mask16) {
+    STOCK_FUN_00001848(0u, 0u, (uint32_t)mask16);
+}
+
+REWORKD_TEXT_SEC void reworkd_plat_restore_panel_leds(void) {
+    STOCK_FUN_000048C4();
+    STOCK_FUN_000053F8(0u);
+}
+
+REWORKD_TEXT_SEC uint8_t reworkd_plat_get_active_mem_slot(void) {
+    volatile const uint8_t *synth = (volatile const uint8_t *)REWORKD_RAM_SYNTH_STATE_ADDR;
+    uint8_t slot = synth[0x5Bu];
+    return (slot < 8u) ? slot : 0u;
+}
+
+REWORKD_TEXT_SEC uint8_t *reworkd_plat_get_active_pat_ptr(void) {
+    return (uint8_t *)REWORKD_RAM_ACTIVE_PAT_ADDR;
+}
+
+REWORKD_TEXT_SEC uint8_t *reworkd_plat_get_ram_bank_slot_ptr(uint8_t slot_0_7) {
+    return (uint8_t *)(REWORKD_RAM_PATTERN_BANK_ADDR +
+                       ((uint32_t)(slot_0_7 & 0x07u) * REWORKD_PATTERN_SIZE_BYTES));
+}
+
+REWORKD_TEXT_SEC void reworkd_plat_copy_256b(void *dst, const void *src) {
+    STOCK_FUN_0000A068(dst, src, REWORKD_PATTERN_SIZE_BYTES);
+}
+
 /* ------------------------------------------------------------------------- */
 /* C Helpers Invoked by Naked Thumb-2 Entry Stubs                            */
 /* ------------------------------------------------------------------------- */
@@ -274,96 +308,7 @@ REWORKD_TEXT_SEC void reworkd_c_clock_tick_hook(void) {
 
 REWORKD_TEXT_SEC void reworkd_c_main_tick_hook(void) {
     STOCK_FUN_00004728();
-    reworkd_service_deferred_flash();
-}
-
-REWORKD_TEXT_SEC void reworkd_c_touch_hook(uint16_t touch_mask, uint8_t extra) {
-    reworkd_sram_t *s = reworkd_sram_ptr();
-
-    if (s->magic == REWORKD_SRAM_MAGIC &&
-        ((s->arp_cfg & REWORKD_ARP_CFG_ENABLE) != 0u ||
-         (s->voice_mode != (uint8_t)VB_VOICE_UNISON &&
-          s->voice_mode != (uint8_t)VB_VOICE_MULTI_3CH))) {
-        volatile uint8_t *ui_mode_ptr = (volatile uint8_t *)(REWORKD_RAM_TOUCH_STATE_ADDR + 0x0Fu);
-        volatile uint16_t *touch_shadow = (volatile uint16_t *)(REWORKD_RAM_TOUCH_STATE_ADDR + 0x14u);
-        uint8_t ui_mode = *ui_mode_ptr;
-        uint16_t prev_mask = *touch_shadow;
-
-        if (ui_mode == 0x00u) {
-            if ((s->glob_pending & REWORKD_PEND_TOUCH_LOCKOUT) != 0u) {
-                s->glob_pending &= (uint8_t)(~(REWORKD_PEND_TOUCH_LOCKOUT | REWORKD_PEND_TOUCH_ACTIVE));
-                *touch_shadow = touch_mask;
-                return;
-            }
-            if (touch_mask == prev_mask) {
-                return;
-            }
-            if (reworkd_touch_arp_ingest(touch_mask, prev_mask, ui_mode) != 0u) {
-                *touch_shadow = touch_mask;
-                STOCK_FUN_000053F8((uint32_t)touch_mask);
-                return;
-            }
-        } else {
-            if ((s->glob_pending & REWORKD_PEND_TOUCH_ACTIVE) != 0u) {
-                (void)reworkd_touch_arp_ingest(0u, prev_mask, 0x00u);
-                s->glob_pending &= (uint8_t)(~REWORKD_PEND_TOUCH_ACTIVE);
-            }
-            if (touch_mask != 0u) {
-                s->glob_pending |= REWORKD_PEND_TOUCH_LOCKOUT;
-            } else {
-                s->glob_pending &= (uint8_t)(~REWORKD_PEND_TOUCH_LOCKOUT);
-            }
-        }
-    }
-
-    STOCK_FUN_00007D58(touch_mask, extra);
-}
-
-REWORKD_TEXT_SEC void reworkd_c_button_hook(uint32_t btn_idx, uint32_t pressed) {
-    reworkd_sram_t *s = reworkd_sram_ptr();
-    if (s->magic == REWORKD_SRAM_MAGIC) {
-        volatile uint16_t *panel_btns = (volatile uint16_t *)(REWORKD_RAM_PANEL_STATE_ADDR + 0xA6u);
-        volatile uint8_t *ui_mode_ptr = (volatile uint8_t *)(REWORKD_RAM_TOUCH_STATE_ADDR + 0x0Fu);
-        uint16_t btn_mask = *panel_btns;
-        uint8_t ui_mode = *ui_mode_ptr;
-
-        /* Combo: HOLD REC (btn3 = 0x08) + TAP PLAY (btn_idx == 2) without FUNC (0x80) in normal mode */
-        if (btn_idx == 2u && pressed != 0u &&
-            (btn_mask & 0x08u) != 0u && (btn_mask & 0x80u) == 0u &&
-            ui_mode == 0x00u) {
-            STOCK_FUN_00006230(); /* revert initial REC toggle */
-            s->glob_pending &= (uint8_t)(~REWORKD_PEND_ARP_REC_ACTIVE);
-            s->arp_dir_oct &= (uint8_t)(~REWORKD_ARP_REC_STEPS_MASK);
-            reworkd_arp_toggle_latch_ui();
-            return;
-        }
-
-        /* BugHunt #1: pressing FUNC (7), MEMORY (0), or STEP MODE (1) releases active touch pads cleanly */
-        if (pressed != 0u && (btn_idx == 7u || btn_idx == 0u || btn_idx == 1u)) {
-            if ((s->glob_pending & REWORKD_PEND_TOUCH_ACTIVE) != 0u) {
-                volatile uint16_t *touch_shadow = (volatile uint16_t *)(REWORKD_RAM_TOUCH_STATE_ADDR + 0x14u);
-                uint16_t prev_mask = *touch_shadow;
-                (void)reworkd_touch_arp_ingest(0u, prev_mask, 0x00u);
-                s->glob_pending &= (uint8_t)(~REWORKD_PEND_TOUCH_ACTIVE);
-                s->glob_pending |= REWORKD_PEND_TOUCH_LOCKOUT;
-            }
-        }
-    }
-
-    STOCK_FUN_00007AC8(btn_idx, pressed);
-
-    if (s->magic == REWORKD_SRAM_MAGIC) {
-        if (btn_idx == 2u && reworkd_plat_is_playing() == 0u) {
-            s->glob_pending &= (uint8_t)(~REWORKD_PEND_ARP_REC_ACTIVE);
-            s->arp_dir_oct &= (uint8_t)(~REWORKD_ARP_REC_STEPS_MASK);
-            if ((s->arp_div & REWORKD_ARP_LATCHED_HOLD_BIT) != 0u) {
-                reworkd_arp_flush();
-            }
-        } else if (btn_idx == 3u && reworkd_plat_is_rec_armed() == 0u) {
-            s->glob_pending &= (uint8_t)(~REWORKD_PEND_ARP_REC_ACTIVE);
-            s->arp_dir_oct &= (uint8_t)(~REWORKD_ARP_REC_STEPS_MASK);
-        }
-    }
+    reworkd_ui_on_main_tick();
 }
 
 /* ------------------------------------------------------------------------- */
@@ -391,6 +336,8 @@ void reworkd_entry_table(void) {
         "b.w reworkd_stub_touch_key\n"      /* +0x34: 0x0000B834 (slot 13: FUN_000018d8 @ 0x1a50) */
         "b.w reworkd_stub_dsp_isr_fast\n"   /* +0x38: 0x0000B838 (slot 14: vec_22_a0ea @ 0xa2d8) */
         "b.w reworkd_stub_button\n"         /* +0x3C: 0x0000B83C (slot 15: FUN_00001aa8 @ 0x1aa8) */
+        "b.w reworkd_stub_mem_save\n"       /* +0x40: 0x0000B840 (slot 16: FUN_00004914 @ 0x4942) */
+        "b.w reworkd_stub_mem_load\n"       /* +0x44: 0x0000B844 (slot 17: FUN_00004b44 @ 0x4b58) */
     );
 }
 
@@ -398,9 +345,7 @@ __attribute__((naked)) REWORKD_TEXT_SEC void reworkd_stub_glob_ui(void) {
     __asm__ volatile(
         ".syntax unified\n"
         ".thumb\n"
-        "push {r3, lr}\n"
-        "bl reworkd_c_glob_ui_dispatch\n"
-        "pop {r3, pc}\n"
+        "b.w reworkd_c_glob_ui_dispatch\n"
     );
 }
 
@@ -408,9 +353,7 @@ __attribute__((naked)) REWORKD_TEXT_SEC void reworkd_stub_glob_commit(void) {
     __asm__ volatile(
         ".syntax unified\n"
         ".thumb\n"
-        "push {r3, lr}\n"
-        "bl reworkd_glob_commit_entry\n"
-        "pop {r3, pc}\n"
+        "b.w reworkd_glob_commit_entry\n"
     );
 }
 
@@ -442,9 +385,7 @@ __attribute__((naked)) REWORKD_TEXT_SEC void reworkd_stub_midi_start(void) {
     __asm__ volatile(
         ".syntax unified\n"
         ".thumb\n"
-        "push {r3, lr}\n"
-        "bl reworkd_c_midi_start_hook\n"
-        "pop {r3, pc}\n"
+        "b.w reworkd_c_midi_start_hook\n"
     );
 }
 
@@ -452,9 +393,7 @@ __attribute__((naked)) REWORKD_TEXT_SEC void reworkd_stub_midi_stop(void) {
     __asm__ volatile(
         ".syntax unified\n"
         ".thumb\n"
-        "push {r3, lr}\n"
-        "bl reworkd_c_midi_stop_hook\n"
-        "pop {r3, pc}\n"
+        "b.w reworkd_c_midi_stop_hook\n"
     );
 }
 
@@ -462,9 +401,7 @@ __attribute__((naked)) REWORKD_TEXT_SEC void reworkd_stub_clock_tick(void) {
     __asm__ volatile(
         ".syntax unified\n"
         ".thumb\n"
-        "push {r3, lr}\n"
-        "bl reworkd_c_clock_tick_hook\n"
-        "pop {r3, pc}\n"
+        "b.w reworkd_c_clock_tick_hook\n"
     );
 }
 
@@ -472,9 +409,7 @@ __attribute__((naked)) REWORKD_TEXT_SEC void reworkd_stub_main_tick(void) {
     __asm__ volatile(
         ".syntax unified\n"
         ".thumb\n"
-        "push {r3, lr}\n"
-        "bl reworkd_c_main_tick_hook\n"
-        "pop {r3, pc}\n"
+        "b.w reworkd_c_main_tick_hook\n"
     );
 }
 
@@ -571,9 +506,7 @@ __attribute__((naked)) REWORKD_TEXT_SEC void reworkd_stub_vco_assign(void) {
     __asm__ volatile(
         ".syntax unified\n"
         ".thumb\n"
-        "push {r3, lr}\n"
-        "bl reworkd_vco_assign_hook\n"
-        "pop {r3, pc}\n"
+        "b.w reworkd_vco_assign_hook\n"
     );
 }
 
@@ -598,9 +531,7 @@ __attribute__((naked)) REWORKD_TEXT_SEC void reworkd_stub_touch_key(void) {
     __asm__ volatile(
         ".syntax unified\n"
         ".thumb\n"
-        "push {r3, lr}\n"
-        "bl reworkd_c_touch_hook\n"
-        "pop {r3, pc}\n"
+        "b.w reworkd_ui_on_touch_event\n"
     );
 }
 
@@ -608,9 +539,23 @@ __attribute__((naked)) REWORKD_TEXT_SEC void reworkd_stub_button(void) {
     __asm__ volatile(
         ".syntax unified\n"
         ".thumb\n"
-        "push {r3, lr}\n"
-        "bl reworkd_c_button_hook\n"
-        "pop {r3, pc}\n"
+        "b.w reworkd_ui_on_button_event\n"
+    );
+}
+
+__attribute__((naked)) REWORKD_TEXT_SEC void reworkd_stub_mem_save(void) {
+    __asm__ volatile(
+        ".syntax unified\n"
+        ".thumb\n"
+        "b.w reworkd_c_mem_save_hook\n"
+    );
+}
+
+__attribute__((naked)) REWORKD_TEXT_SEC void reworkd_stub_mem_load(void) {
+    __asm__ volatile(
+        ".syntax unified\n"
+        ".thumb\n"
+        "b.w reworkd_c_mem_load_hook\n"
     );
 }
 

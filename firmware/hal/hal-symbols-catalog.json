@@ -1,0 +1,440 @@
+{
+  "schemaVersion": "1.0.0",
+  "library": "volca_bass_hal",
+  "version": "1.0.0",
+  "umbrellaHeader": "include/volca_bass_hal/vb_hal.h",
+  "typesHeader": "include/volca_bass_hal/vb_hal_types.h",
+  "abiCheckHeader": "include/volca_bass_hal/vb_hal_abi_check.h",
+  "coreTypes": [
+    "vb_status_t",
+    "vb_io_ops_t",
+    "vb_hal_ctx_t",
+    "vb_pattern_slot_t",
+    "vb_glob_record_t",
+    "vb_reworkd_sram_t",
+    "vb_midi_msg_t",
+    "vb_midi_ring_t",
+    "vb_midi_parser_t",
+    "vb_voice_mode_t",
+    "vb_trigger_mode_t",
+    "vb_chord_type_t",
+    "vb_arp_mode_t",
+    "vb_arp_div_t",
+    "vb_arp_state_t",
+    "vb_arp_config_t",
+    "vb_arp_event_t",
+    "vb_arp_engine_t",
+    "vb_voice_alloc_t",
+    "vb_dual_adsr_t",
+    "vb_lfo2_wave_t",
+    "vb_lfo2_t",
+    "vb_flash_store_t",
+    "vb_safety_report_t"
+  ],
+  "subsystems": [
+    {
+      "id": "01-soc-clock-wdt-flash",
+      "header": "include/volca_bass_hal/vb_hal_soc.h",
+      "source": "src/common/vb_soc.c",
+      "mmioBase": "0x40040000",
+      "primitives": [
+        {
+          "name": "vb_hal_init",
+          "isrSafe": false,
+          "signature": "vb_status_t vb_hal_init(vb_hal_ctx_t *ctx, const vb_io_ops_t *ops, void *user_data)"
+        },
+        {
+          "name": "vb_soc_wdt_disable",
+          "isrSafe": true,
+          "signature": "vb_status_t vb_soc_wdt_disable(vb_hal_ctx_t *ctx)"
+        },
+        {
+          "name": "vb_soc_enter_isr",
+          "isrSafe": true,
+          "signature": "vb_status_t vb_soc_enter_isr(vb_hal_ctx_t *ctx)"
+        },
+        {
+          "name": "vb_soc_leave_isr",
+          "isrSafe": true,
+          "signature": "vb_status_t vb_soc_leave_isr(vb_hal_ctx_t *ctx)"
+        },
+        {
+          "name": "vb_soc_set_isr_flag",
+          "isrSafe": true,
+          "signature": "vb_status_t vb_soc_set_isr_flag(vb_hal_ctx_t *ctx, uint8_t in_isr)"
+        },
+        {
+          "name": "vb_soc_is_in_isr",
+          "isrSafe": true,
+          "signature": "uint8_t vb_soc_is_in_isr(const vb_hal_ctx_t *ctx)"
+        }
+      ]
+    },
+    {
+      "id": "02-gpio-bitband-gates",
+      "header": "include/volca_bass_hal/vb_hal_gpio.h",
+      "source": "src/common/vb_gpio.c",
+      "mmioBase": "0x40000000",
+      "bitbandBase": "0x42000000",
+      "primitives": [
+        {
+          "name": "vb_gpio_bitband_addr",
+          "isrSafe": true,
+          "signature": "uint32_t vb_gpio_bitband_addr(uint8_t port, uint8_t pin)"
+        },
+        {
+          "name": "vb_gpio_write_pin",
+          "isrSafe": true,
+          "signature": "vb_status_t vb_gpio_write_pin(vb_hal_ctx_t *ctx, uint8_t port, uint8_t pin, uint8_t val)"
+        },
+        {
+          "name": "vb_gpio_read_pin",
+          "isrSafe": true,
+          "signature": "vb_status_t vb_gpio_read_pin(vb_hal_ctx_t *ctx, uint8_t port, uint8_t pin, uint8_t *out_val)"
+        },
+        {
+          "name": "vb_gpio_set_vco_gate",
+          "isrSafe": true,
+          "signature": "vb_status_t vb_gpio_set_vco_gate(vb_hal_ctx_t *ctx, uint8_t mask)"
+        }
+      ]
+    },
+    {
+      "id": "03-tmrb-pwm-vco-dac",
+      "header": "include/volca_bass_hal/vb_hal_tmrb.h",
+      "source": "src/common/vb_tmrb.c",
+      "mmioBase": "0x40010000",
+      "primitives": [
+        {
+          "name": "vb_tmrb_set_pwm",
+          "isrSafe": true,
+          "signature": "vb_status_t vb_tmrb_set_pwm(vb_hal_ctx_t *ctx, uint8_t channel, uint16_t duty_u16)"
+        },
+        {
+          "name": "vb_tmrb_read_capture",
+          "isrSafe": true,
+          "signature": "vb_status_t vb_tmrb_read_capture(vb_hal_ctx_t *ctx, uint8_t channel, uint16_t *out_u16)"
+        },
+        {
+          "name": "vb_tmrb_pitch_to_dac_band",
+          "isrSafe": true,
+          "signature": "vb_status_t vb_tmrb_pitch_to_dac_band(uint16_t note_q8, const uint16_t *cal_lut, uint16_t *out_coarse, uint16_t *out_fine)"
+        }
+      ]
+    },
+    {
+      "id": "04-sbi0-psoc-touch-panel",
+      "header": "include/volca_bass_hal/vb_hal_psoc.h",
+      "source": "src/common/vb_psoc.c",
+      "mmioBase": "0x40020000",
+      "i2cAddr7": "0x04",
+      "primitives": [
+        {
+          "name": "vb_psoc_reset_pulse",
+          "isrSafe": false,
+          "signature": "vb_status_t vb_psoc_reset_pulse(vb_hal_ctx_t *ctx)"
+        },
+        {
+          "name": "vb_psoc_read_version",
+          "isrSafe": false,
+          "signature": "vb_status_t vb_psoc_read_version(vb_hal_ctx_t *ctx, uint16_t *out_u16)"
+        },
+        {
+          "name": "vb_psoc_poll_touch",
+          "isrSafe": false,
+          "signature": "vb_status_t vb_psoc_poll_touch(vb_hal_ctx_t *ctx, uint16_t *out_touch_mask_u16, uint8_t *out_panel_u8)"
+        }
+      ]
+    },
+    {
+      "id": "05-uart0-midi-ring",
+      "header": "include/volca_bass_hal/vb_hal_midi.h",
+      "source": "src/common/vb_midi.c",
+      "mmioBase": "0x400200C0",
+      "primitives": [
+        {
+          "name": "vb_midi_ring_init",
+          "isrSafe": false,
+          "signature": "vb_status_t vb_midi_ring_init(vb_midi_ring_t *ring, uint8_t *storage_256b)"
+        },
+        {
+          "name": "vb_midi_ring_push",
+          "isrSafe": true,
+          "signature": "vb_status_t vb_midi_ring_push(vb_midi_ring_t *ring, uint8_t byte)"
+        },
+        {
+          "name": "vb_midi_ring_pop",
+          "isrSafe": true,
+          "signature": "vb_status_t vb_midi_ring_pop(vb_midi_ring_t *ring, uint8_t *out_byte)"
+        },
+        {
+          "name": "vb_midi_ring_count",
+          "isrSafe": true,
+          "signature": "uint16_t vb_midi_ring_count(const vb_midi_ring_t *ring)"
+        },
+        {
+          "name": "vb_midi_parser_init",
+          "isrSafe": false,
+          "signature": "vb_status_t vb_midi_parser_init(vb_midi_parser_t *parser)"
+        },
+        {
+          "name": "vb_midi_parse_byte",
+          "isrSafe": true,
+          "signature": "vb_status_t vb_midi_parse_byte(vb_midi_parser_t *parser, uint8_t byte, vb_midi_msg_t *out_msg)"
+        },
+        {
+          "name": "vb_midi_clamp7",
+          "isrSafe": true,
+          "signature": "uint8_t vb_midi_clamp7(int32_t val)"
+        },
+        {
+          "name": "vb_midi_tx_send",
+          "isrSafe": true,
+          "signature": "vb_status_t vb_midi_tx_send(vb_hal_ctx_t *ctx, uint8_t byte)"
+        }
+      ]
+    },
+    {
+      "id": "06-adc-pots-battery",
+      "header": "include/volca_bass_hal/vb_hal_adc.h",
+      "source": "src/common/vb_adc.c",
+      "mmioBase": "0x40030000",
+      "primitives": [
+        {
+          "name": "vb_adc_unpack_reg10",
+          "isrSafe": true,
+          "signature": "uint16_t vb_adc_unpack_reg10(uint16_t raw_reg)"
+        },
+        {
+          "name": "vb_adc_hysteresis_filter",
+          "isrSafe": true,
+          "signature": "uint16_t vb_adc_hysteresis_filter(uint16_t prev_val, uint16_t raw_val, uint16_t threshold)"
+        },
+        {
+          "name": "vb_adc_battery_mv",
+          "isrSafe": true,
+          "signature": "uint16_t vb_adc_battery_mv(uint16_t raw_ch10)"
+        },
+        {
+          "name": "vb_adc_read_channel",
+          "isrSafe": true,
+          "signature": "vb_status_t vb_adc_read_channel(vb_hal_ctx_t *ctx, uint8_t channel, uint16_t *out_val)"
+        }
+      ]
+    },
+    {
+      "id": "07-user-flash-glob-patterns",
+      "header": "include/volca_bass_hal/vb_hal_flash.h",
+      "source": "src/common/vb_flash.c",
+      "mmioBase": "0x40040520",
+      "primitives": [
+        {
+          "name": "vb_flash_glob_validate",
+          "isrSafe": true,
+          "signature": "vb_status_t vb_flash_glob_validate(const vb_glob_record_t *rec)"
+        },
+        {
+          "name": "vb_flash_glob_get_reworkd_flags",
+          "isrSafe": true,
+          "signature": "uint8_t vb_flash_glob_get_reworkd_flags(uint16_t flags_u16)"
+        },
+        {
+          "name": "vb_flash_glob_set_reworkd_flags",
+          "isrSafe": true,
+          "signature": "uint16_t vb_flash_glob_set_reworkd_flags(uint16_t flags_u16, uint8_t reworkd_u8)"
+        },
+        {
+          "name": "vb_flash_pattern_set_step_vel",
+          "isrSafe": true,
+          "signature": "vb_status_t vb_flash_pattern_set_step_vel(vb_pattern_slot_t *slot, uint8_t step, uint8_t vel)"
+        },
+        {
+          "name": "vb_flash_pattern_get_step_vel",
+          "isrSafe": true,
+          "signature": "uint8_t vb_flash_pattern_get_step_vel(const vb_pattern_slot_t *slot, uint8_t step)"
+        },
+        {
+          "name": "vb_flash_store_init",
+          "isrSafe": false,
+          "signature": "vb_status_t vb_flash_store_init(vb_flash_store_t *store, vb_hal_ctx_t *ctx)"
+        },
+        {
+          "name": "vb_flash_store_commit_glob",
+          "isrSafe": false,
+          "signature": "vb_status_t vb_flash_store_commit_glob(vb_flash_store_t *store, vb_hal_ctx_t *ctx)"
+        },
+        {
+          "name": "vb_flash_write_user_page",
+          "isrSafe": false,
+          "signature": "vb_status_t vb_flash_write_user_page(vb_hal_ctx_t *ctx, uint16_t page_idx, const uint8_t *in_256b)"
+        }
+      ]
+    },
+    {
+      "id": "08-synth-voice-arp-dsp",
+      "header": "include/volca_bass_hal/vb_hal_synth.h",
+      "sources": [
+        "src/common/vb_synth_arp.c",
+        "src/common/vb_synth_voice.c",
+        "src/common/vb_synth_lfo_adsr.c"
+      ],
+      "primitives": [
+        {
+          "name": "vb_arp_init",
+          "isrSafe": false,
+          "signature": "vb_status_t vb_arp_init(vb_arp_engine_t *arp)"
+        },
+        {
+          "name": "vb_arp_configure",
+          "isrSafe": false,
+          "signature": "vb_status_t vb_arp_configure(vb_arp_engine_t *arp, const vb_arp_config_t *cfg)"
+        },
+        {
+          "name": "vb_arp_note_on",
+          "isrSafe": false,
+          "signature": "vb_status_t vb_arp_note_on(vb_arp_engine_t *arp, uint8_t note, uint8_t vel)"
+        },
+        {
+          "name": "vb_arp_note_off",
+          "isrSafe": false,
+          "signature": "vb_status_t vb_arp_note_off(vb_arp_engine_t *arp, uint8_t note)"
+        },
+        {
+          "name": "vb_arp_tick",
+          "isrSafe": true,
+          "signature": "vb_status_t vb_arp_tick(vb_arp_engine_t *arp, vb_arp_event_t *out_ev)"
+        },
+        {
+          "name": "vb_arp_flush",
+          "isrSafe": true,
+          "signature": "vb_status_t vb_arp_flush(vb_arp_engine_t *arp, vb_arp_event_t *out_ev)"
+        },
+        {
+          "name": "vb_voice_init",
+          "isrSafe": false,
+          "signature": "vb_status_t vb_voice_init(vb_voice_alloc_t *alloc, uint8_t base_channel, vb_trigger_mode_t trig_mode, vb_chord_type_t chord_type)"
+        },
+        {
+          "name": "vb_voice_allocate",
+          "isrSafe": true,
+          "signature": "vb_status_t vb_voice_allocate(vb_voice_alloc_t *alloc, vb_voice_mode_t mode, uint8_t note, uint8_t vel, uint8_t out_vcos[3])"
+        },
+        {
+          "name": "vb_voice_allocate_channel",
+          "isrSafe": true,
+          "signature": "vb_status_t vb_voice_allocate_channel(vb_voice_alloc_t *alloc, vb_voice_mode_t mode, uint8_t midi_ch, uint8_t note, uint8_t vel, uint8_t out_vcos[3])"
+        },
+        {
+          "name": "vb_voice_release",
+          "isrSafe": true,
+          "signature": "vb_status_t vb_voice_release(vb_voice_alloc_t *alloc, vb_voice_mode_t mode, uint8_t midi_ch, uint8_t note, uint8_t out_vcos[3])"
+        },
+        {
+          "name": "vb_voice_analog_drift_cents",
+          "isrSafe": true,
+          "signature": "vb_status_t vb_voice_analog_drift_cents(vb_voice_alloc_t *alloc, uint8_t drift_depth, int8_t out_cents[3])"
+        },
+        {
+          "name": "vb_dual_adsr_init",
+          "isrSafe": false,
+          "signature": "vb_status_t vb_dual_adsr_init(vb_dual_adsr_t *adsr)"
+        },
+        {
+          "name": "vb_dual_adsr_set_split",
+          "isrSafe": true,
+          "signature": "vb_status_t vb_dual_adsr_set_split(vb_dual_adsr_t *adsr, uint8_t split_enable)"
+        },
+        {
+          "name": "vb_dual_adsr_note_on",
+          "isrSafe": true,
+          "signature": "vb_status_t vb_dual_adsr_note_on(vb_dual_adsr_t *adsr, uint8_t velocity)"
+        },
+        {
+          "name": "vb_dual_adsr_note_off",
+          "isrSafe": true,
+          "signature": "vb_status_t vb_dual_adsr_note_off(vb_dual_adsr_t *adsr)"
+        },
+        {
+          "name": "vb_dual_adsr_step",
+          "isrSafe": true,
+          "signature": "vb_status_t vb_dual_adsr_step(vb_dual_adsr_t *adsr, uint16_t *out_vcf_q12, uint16_t *out_vca_q12)"
+        },
+        {
+          "name": "vb_lfo2_init",
+          "isrSafe": false,
+          "signature": "vb_status_t vb_lfo2_init(vb_lfo2_t *lfo)"
+        },
+        {
+          "name": "vb_lfo2_configure",
+          "isrSafe": true,
+          "signature": "vb_status_t vb_lfo2_configure(vb_lfo2_t *lfo, vb_lfo2_wave_t wave, uint8_t sync_div, uint8_t cutoff_depth, uint8_t amp_depth, uint8_t mod_wheel)"
+        },
+        {
+          "name": "vb_lfo2_step_isr",
+          "isrSafe": true,
+          "signature": "int16_t vb_lfo2_step_isr(vb_lfo2_t *lfo, uint8_t sync_ticks)"
+        },
+        {
+          "name": "vb_synth_compute_cutoff_target",
+          "isrSafe": true,
+          "signature": "uint16_t vb_synth_compute_cutoff_target(uint8_t pot_cutoff, uint8_t cc74_cutoff, uint8_t active_note, uint8_t keytrack_pct, int16_t lfo_mod, uint16_t vcf_env_q12)"
+        }
+      ]
+    },
+    {
+      "id": "09-safety-preflight-fsk",
+      "header": "include/volca_bass_hal/vb_hal_safety.h",
+      "source": "src/common/vb_safety.c",
+      "primitives": [
+        {
+          "name": "vb_safety_crc16_fsk",
+          "isrSafe": true,
+          "signature": "uint16_t vb_safety_crc16_fsk(const uint8_t *data, uint32_t len)"
+        },
+        {
+          "name": "vb_safety_validate_sram_addr",
+          "isrSafe": true,
+          "signature": "vb_status_t vb_safety_validate_sram_addr(uint32_t addr, uint32_t size)"
+        },
+        {
+          "name": "vb_safety_validate_cave_range",
+          "isrSafe": true,
+          "signature": "vb_status_t vb_safety_validate_cave_range(uint32_t addr, uint32_t size, uint8_t allow_v201_overlap)"
+        },
+        {
+          "name": "vb_safety_validate_patch_range",
+          "isrSafe": true,
+          "signature": "vb_status_t vb_safety_validate_patch_range(uint32_t addr, uint32_t size)"
+        },
+        {
+          "name": "vb_safety_check_downgrade_unlock",
+          "isrSafe": true,
+          "signature": "vb_status_t vb_safety_check_downgrade_unlock(const uint8_t *fw_64k, uint32_t len, uint16_t baseline_version)"
+        },
+        {
+          "name": "vb_safety_validate_image",
+          "isrSafe": false,
+          "signature": "vb_status_t vb_safety_validate_image(const uint8_t *fw_64k, uint32_t len, const uint8_t *baseline_psoc_sha256, vb_safety_report_t *out_report)"
+        }
+      ]
+    }
+  ],
+  "backends": {
+    "host": {
+      "header": "include/volca_bass_hal/vb_host_io_ops.h",
+      "source": "src/host/vb_host_io_ops.c",
+      "entrySymbols": [
+        "vb_host_sim_reset",
+        "vb_host_init_io_ops",
+        "vb_host_mmio_peek32"
+      ]
+    },
+    "tmpm330": {
+      "header": "include/volca_bass_hal/vb_tmpm330_io_ops.h",
+      "source": "src/tmpm330/vb_tmpm330_io_ops.c",
+      "entrySymbols": [
+        "vb_tmpm330_default_io_ops"
+      ]
+    }
+  }
+}

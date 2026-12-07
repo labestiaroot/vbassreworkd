@@ -28,10 +28,11 @@ VB_STATIC_ASSERT(offsetof(vb_glob_record_t, midi_channel) == 0x0Au,
 VB_STATIC_ASSERT(offsetof(vb_glob_record_t, trailer) == 0xFCu,
                  "GLOB trailer must reside at +0xFC");
 
-VB_STATIC_ASSERT(sizeof(vb_reworkd_sram_t) == 76u,
-                 "REWORKD primary SRAM block must fit 0x20001BB4..0x20001BFF (76 B)");
-VB_STATIC_ASSERT(sizeof(vb_reworkd_sram_t) <= (VB_REWORKD_SRAM_PRIMARY_END - VB_REWORKD_SRAM_BASE),
-                 "REWORKD primary SRAM block exceeds 76 B budget");
+VB_STATIC_ASSERT(sizeof(vb_reworkd_sram_t) == 96u,
+                 "REWORKD SRAM block must fit 0x20001BB4..0x20001C13 (96 B)");
+VB_STATIC_ASSERT(sizeof(vb_reworkd_sram_t) <= VB_REWORKD_SRAM_MAX_BYTES &&
+                     sizeof(vb_reworkd_sram_t) <= (VB_REWORKD_SRAM_EXT_END - VB_REWORKD_SRAM_BASE),
+                 "REWORKD SRAM block exceeds 96 B / extended 204 B budget");
 
 VB_STATIC_ASSERT(sizeof(vb_midi_msg_t) == 4u,
                  "Packed MIDI short message must be 4 B");

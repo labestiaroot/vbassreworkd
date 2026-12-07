@@ -19,7 +19,7 @@ const CAVE_ORIGIN = 0x0000B800;
 const CAVE_END = 0x0000DFFF;
 const CAVE_MAX_BYTES = 10240;
 const SRAM_ORIGIN = 0x20001BB4;
-const SRAM_EXACT_BYTES = 76;
+const SRAM_EXACT_BYTES = 96;
 const PSOC_START = 0x0000E000;
 const EXPECTED_DEVICE_ID = 0xFF002FB2;
 const PSOC_STOCK_SHA256 = 'de7d3bdcf3965cc812f28e4545771031ca6d62ea7cf6b199e62d62e5204a703c';
@@ -512,6 +512,7 @@ function buildThumb2Firmware(zigExe, outDir, halTmpmArchive) {
     'reworkd_midi_cc.c',
     'reworkd_voice_arp.c',
     'reworkd_dsp_lfo_eg.c',
+    'reworkd_mk2_menu.c',
     'reworkd_entry_tmpm330.c'
   ].map((f) => path.join(REWORKD_ROOT, 'src', f));
 
@@ -597,6 +598,7 @@ function buildHostStaticLib(zigExe, outDir, halHostObjs) {
     'reworkd_midi_cc.c',
     'reworkd_voice_arp.c',
     'reworkd_dsp_lfo_eg.c',
+    'reworkd_mk2_menu.c',
     'reworkd_host_sim.c'
   ].map((f) => path.join(REWORKD_ROOT, 'src', f));
 
@@ -698,7 +700,9 @@ function patchBinaryAndValidate(stockBuf, outDir, fwBuild) {
     { addr: 0x53D4, expected: 'fe f7 9e ff', slot: 12, link: true,  label: 'tramp_eg_note_on_0x53d4' },
     { addr: 0x1A50, expected: '06 f0 82 f9', slot: 13, link: true,  label: 'tramp_touch_key_0x1a50' },
     { addr: 0xA2D8, expected: '00 19 10 60', slot: 14, link: true,  label: 'tramp_dsp_isr_fast_0xa2d8' },
-    { addr: 0x1AA8, expected: '06 f0 0e f8', slot: 15, link: true,  label: 'tramp_panel_button_0x1aa8' }
+    { addr: 0x1AA8, expected: '06 f0 0e f8', slot: 15, link: true,  label: 'tramp_panel_button_0x1aa8' },
+    { addr: 0x4942, expected: '05 f0 91 fb', slot: 16, link: true,  label: 'tramp_mem_save_0x4942' },
+    { addr: 0x4B58, expected: '05 f0 86 fa', slot: 17, link: true,  label: 'tramp_mem_load_0x4b58' }
   ];
 
   for (const t of trampolines) {

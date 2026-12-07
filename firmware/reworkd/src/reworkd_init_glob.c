@@ -3,9 +3,9 @@
 #include "volca_bass_hal/vb_hal_flash.h"
 
 #ifdef REWORKD_TARGET_TMPM330
-#define REWORKD_INIT_SEC  __attribute__((section(".reworkd.init_glob")))
+#define REWORKD_INIT_SEC
 #define REWORKD_SRAM_SEC  __attribute__((section(".reworkd_sram")))
-#define REWORKD_RO_SEC    __attribute__((section(".rodata")))
+#define REWORKD_RO_SEC
 #else
 #define REWORKD_INIT_SEC
 #define REWORKD_SRAM_SEC
@@ -35,62 +35,42 @@ REWORKD_INIT_SEC void reworkd_sram_zero_init(void) {
     }
 
     s->magic = REWORKD_SRAM_MAGIC;
-    s->voice_mode = (uint8_t)VB_VOICE_UNISON;
-    s->voice_cursor = 0u;
     s->vco_notes[0] = REWORKD_NOTE_NONE;
     s->vco_notes[1] = REWORKD_NOTE_NONE;
     s->vco_notes[2] = REWORKD_NOTE_NONE;
-    s->vco_wave_mask = 0u;
-    s->vco_mute_mask = 0u;
     /* Encode 0 octave shift (code 1) for VCO1, VCO2, VCO3: 1 | (1<<2) | (1<<4) = 0x15 */
     s->vco_oct_packed = (int8_t)0x15;
     s->lfsr16 = 0xACE1u;
 
-    s->arp_cfg = 0u;
     s->arp_div = (uint8_t)(((uint8_t)VB_ARP_STATE_DISABLED << REWORKD_ARP_STATE_SHIFT) |
                            (uint8_t)VB_ARP_DIV_1_16);
     s->arp_gate = 50u;
-    s->arp_count = 0u;
-    s->arp_step_idx = 0u;
-    s->arp_dir_oct = 0u;
     s->arp_active_note = REWORKD_NOTE_NONE;
-    s->arp_tick_rem = 0u;
 
     for (i = 0u; i < 16u; ++i) {
         s->arp_notes[i] = REWORKD_NOTE_NONE;
         s->arp_sorted[i] = REWORKD_NOTE_NONE;
     }
 
-    s->vcf_adsr[0] = 0u;
     s->vcf_adsr[1] = 48u;
     s->vcf_adsr[2] = 64u;
     s->vcf_adsr[3] = 32u;
 
-    s->vca_adsr[0] = 0u;
     s->vca_adsr[1] = 48u;
     s->vca_adsr[2] = 127u;
     s->vca_adsr[3] = 32u;
 
     /* Default accent threshold = 100 (q=12), v2cut=1, v2amp=1 */
     s->vel_cfg = (uint8_t)(12u | (1u << 4u) | (1u << 6u));
-    s->lfo_cfg = 0u;
-    s->lfo_cutoff_depth = 0u;
-    s->lfo_amp_depth = 0u;
-    s->lfo_phase_hi = 0u;
-    s->mod_wheel = 0u;
     s->cutoff_cc74 = 0x80u; /* Pot-follow bypass until CC 74 received */
     s->reso_cc71 = 64u;
-    s->seq_swing = 0u;
     s->seq_vel_default = 127u;
-    s->step_edit_idx = 0u;
-    s->glob_pending = 0u;
-    s->ext_status = 0u;
+    s->ext_status = 127u | (127u << REWORKD_EXT_LEVEL_SHIFT);
+    s->mk2_held_pad = REWORKD_MK2_PAD_NONE;
+}
 
-    reworkd_ext_set_last_vel(s, 127u);
-    reworkd_ext_set_drift(s, 0u);
-    reworkd_ext_set_program(s, 0u);
-    reworkd_ext_set_level(s, 127u);
-    reworkd_ext_set_held(s, 0u);
+static REWORKD_INIT_SEC void reworkd_glob_set_u8_bit(uint8_t *dst, uint8_t mask, uint8_t cond) {
+    *dst = (cond != 0u) ? (uint8_t)(*dst | mask) : (uint8_t)(*dst & (uint8_t)(~mask));
 }
 
 REWORKD_INIT_SEC void reworkd_glob_apply_bits(uint16_t glob_flags) {
@@ -98,68 +78,37 @@ REWORKD_INIT_SEC void reworkd_glob_apply_bits(uint16_t glob_flags) {
     uint8_t rw_bits = vb_flash_glob_get_reworkd_flags(glob_flags);
 
     /* Bit 8 (rw bit 0): Arp default enable */
+    reworkd_glob_set_u8_bit(&s->arp_cfg, REWORKD_ARP_CFG_ENABLE, (uint8_t)(rw_bits & 0x01u));
     if ((rw_bits & 0x01u) != 0u) {
-        s->arp_cfg |= REWORKD_ARP_CFG_ENABLE;
         if (reworkd_arp_get_state() == (uint8_t)VB_ARP_STATE_DISABLED) {
             reworkd_arp_set_state((s->arp_count > 0u)
                                   ? (uint8_t)VB_ARP_STATE_GATE_ON
                                   : (uint8_t)VB_ARP_STATE_IDLE);
         }
     } else {
-        s->arp_cfg &= (uint8_t)(~REWORKD_ARP_CFG_ENABLE);
         reworkd_arp_set_state((uint8_t)VB_ARP_STATE_DISABLED);
     }
 
-    /* Bit 9 (rw bit 1): Arp latch default */
-    if ((rw_bits & 0x02u) != 0u) {
-        s->arp_cfg |= REWORKD_ARP_CFG_LATCH;
-    } else {
-        s->arp_cfg &= (uint8_t)(~REWORKD_ARP_CFG_LATCH);
-    }
-
-    /* Bit 10 (rw bit 2): Arp MIDI TX Echo */
-    if ((rw_bits & 0x04u) != 0u) {
-        s->arp_cfg |= REWORKD_ARP_CFG_TX_ECHO;
-    } else {
-        s->arp_cfg &= (uint8_t)(~REWORKD_ARP_CFG_TX_ECHO);
-    }
-
-    /* Bit 11 (rw bit 3): Poly3 default voice mode */
+    reworkd_glob_set_u8_bit(&s->arp_cfg, REWORKD_ARP_CFG_LATCH, (uint8_t)(rw_bits & 0x02u));
+    reworkd_glob_set_u8_bit(&s->arp_cfg, REWORKD_ARP_CFG_TX_ECHO, (uint8_t)(rw_bits & 0x04u));
     s->voice_mode = ((rw_bits & 0x08u) != 0u)
                     ? (uint8_t)VB_VOICE_POLY3
                     : (uint8_t)VB_VOICE_UNISON;
-
-    /* Bit 12 (rw bit 4): Split Dual ADSR */
-    if ((rw_bits & 0x10u) != 0u) {
-        s->lfo_cfg |= REWORKD_LFO_DUAL_ENV_BIT;
-    } else {
-        s->lfo_cfg &= (uint8_t)(~REWORKD_LFO_DUAL_ENV_BIT);
-    }
-
-    /* Bit 13 (rw bit 5): Dynamic Velocity Response */
-    if ((rw_bits & 0x20u) != 0u) {
-        s->ext_status |= REWORKD_EXT_VEL_EN_BIT;
-    } else {
-        s->ext_status &= ~REWORKD_EXT_VEL_EN_BIT;
-    }
-
-    /* Bit 14 (rw bit 6): Analog VCO Drift */
+    reworkd_glob_set_u8_bit(&s->lfo_cfg, REWORKD_LFO_DUAL_ENV_BIT, (uint8_t)(rw_bits & 0x10u));
+    s->ext_status = ((rw_bits & 0x20u) != 0u)
+                    ? (s->ext_status | REWORKD_EXT_VEL_EN_BIT)
+                    : (s->ext_status & ~REWORKD_EXT_VEL_EN_BIT);
+    reworkd_glob_set_u8_bit(&s->lfo_cfg, REWORKD_LFO_DRIFT_EN_BIT, (uint8_t)(rw_bits & 0x40u));
     if ((rw_bits & 0x40u) != 0u) {
-        s->lfo_cfg |= REWORKD_LFO_DRIFT_EN_BIT;
         if (reworkd_ext_get_drift(s) == 0u) {
             reworkd_ext_set_drift(s, 32u);
         }
     } else {
-        s->lfo_cfg &= (uint8_t)(~REWORKD_LFO_DRIFT_EN_BIT);
         reworkd_ext_set_drift(s, 0u);
     }
-
-    /* Bit 15 (rw bit 7): MIDI TX Knob/CC Echo */
-    if ((rw_bits & 0x80u) != 0u) {
-        s->ext_status |= REWORKD_EXT_CC_ECHO_BIT;
-    } else {
-        s->ext_status &= ~REWORKD_EXT_CC_ECHO_BIT;
-    }
+    s->ext_status = ((rw_bits & 0x80u) != 0u)
+                    ? (s->ext_status | REWORKD_EXT_CC_ECHO_BIT)
+                    : (s->ext_status & ~REWORKD_EXT_CC_ECHO_BIT);
 }
 
 REWORKD_INIT_SEC void reworkd_init_lazy(void) {
@@ -207,7 +156,8 @@ REWORKD_INIT_SEC void reworkd_service_deferred_flash(void) {
     if (s->magic != REWORKD_SRAM_MAGIC) {
         reworkd_init_lazy();
     }
-    if ((s->glob_pending & REWORKD_PEND_FLASH_SAVE) != 0u) {
+    if ((s->glob_pending & REWORKD_PEND_FLASH_SAVE) != 0u &&
+        reworkd_plat_is_playing() == 0u) {
         s->glob_pending &= (uint8_t)(~REWORKD_PEND_FLASH_SAVE);
         reworkd_plat_flash_commit_all();
     }

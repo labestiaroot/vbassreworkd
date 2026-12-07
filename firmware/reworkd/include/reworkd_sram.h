@@ -9,7 +9,7 @@ extern "C" {
 #endif
 
 #define REWORKD_SRAM_ADDR             0x20001BB4u
-#define REWORKD_SRAM_SIZE             76u
+#define REWORKD_SRAM_SIZE             96u
 #define REWORKD_SRAM_MAGIC            0x5257u /* 'RW' */
 
 #define REWORKD_NOTE_NONE             0xFFu
@@ -73,6 +73,17 @@ extern "C" {
 #define REWORKD_EXT_VEL_EN_BIT        (1u << 30u)
 #define REWORKD_EXT_CC_ECHO_BIT       (1u << 31u)
 
+/* mk2_flags bit layout & timings */
+#define REWORKD_MK2_MENU_OPEN         0x01u
+#define REWORKD_MK2_FUNC_ARMED        0x02u
+#define REWORKD_MK2_FUNC_COMBO        0x04u
+#define REWORKD_MK2_SWALLOW_FUNC_REL  0x08u
+#define REWORKD_MK2_PAD_PEEKED        0x10u
+#define REWORKD_MK2_FUNC_HELD         0x20u
+#define REWORKD_MK2_PAD_NONE          0xFFu
+#define REWORKD_MK2_DBL_TAP_4MS       88u  /* ~352 ms */
+#define REWORKD_MK2_PEEK_HOLD_4MS     75u  /* ~300 ms */
+
 #if defined(__GNUC__) || defined(__clang__)
 #define REWORKD_PACKED __attribute__((packed))
 #else
@@ -113,9 +124,14 @@ typedef struct REWORKD_PACKED reworkd_sram {
     uint8_t  step_edit_idx;       /* +0x46: 0..15 */
     uint8_t  glob_pending;        /* +0x47: deferred main-loop commit flags */
     uint32_t ext_status;          /* +0x48..+0x4B: vel, drift, prog, level, held, flags */
+    uint8_t  mk2_flags;           /* +0x4C: b0 MENU_OPEN, b1 FUNC_ARMED, b2 FUNC_COMBO, b3 SWALLOW_FUNC_REL, b4 PAD_PEEKED, b5 FUNC_HELD */
+    uint8_t  mk2_func_t4ms;       /* +0x4D: 4ms tick of FUNC tap 1 (from TMRB9 0x20000214 >> 3) */
+    uint8_t  mk2_held_pad;        /* +0x4E: 0..15 held pad inside Mk2 menu, or 0xFF none */
+    uint8_t  mk2_hold_t4ms;       /* +0x4F: 4ms tick of pad press inside Mk2 menu */
+    uint8_t  mk2_undo_snap[16];   /* +0x50..+0x5F: 16-byte pre-menu RAM snapshot for FUNC literal Undo */
 } reworkd_sram_t;
 
-_Static_assert(sizeof(reworkd_sram_t) == 76u, "REWORKD SRAM exact 76 bytes");
+_Static_assert(sizeof(reworkd_sram_t) == 96u, "REWORKD SRAM exact 96 bytes");
 _Static_assert(sizeof(reworkd_sram_t) == sizeof(vb_reworkd_sram_t), "HAL SRAM size parity");
 
 extern reworkd_sram_t g_reworkd_sram;

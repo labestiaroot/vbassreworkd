@@ -1,12 +1,66 @@
+#include <stddef.h>
 #include "reworkd_hooks.h"
 #include "reworkd_midi_map.h"
 #include "volca_bass_hal/vb_hal_midi.h"
 
 #ifdef REWORKD_TARGET_TMPM330
-#define REWORKD_MIDI_SEC __attribute__((section(".reworkd.midi_voice_arp")))
+#define REWORKD_MIDI_SEC
+#define REWORKD_RO_SEC
 #else
 #define REWORKD_MIDI_SEC
+#define REWORKD_RO_SEC
 #endif
+
+typedef struct reworkd_cc_byte_map {
+    uint8_t cc;
+    uint8_t off;
+} reworkd_cc_byte_map_t;
+
+enum {
+    CC_BF_BOOL = 0,
+    CC_BF_Q5,
+    CC_BF_Q6,
+    CC_BF_Q6_DIV,
+    CC_BF_OCT,
+    CC_BF_Q4_VEL
+};
+
+typedef struct reworkd_cc_bf_map {
+    uint8_t cc;
+    uint8_t off;
+    uint8_t mask;
+    uint8_t shift;
+    uint8_t kind;
+} reworkd_cc_bf_map_t;
+
+REWORKD_RO_SEC static const reworkd_cc_byte_map_t reworkd_cc_direct_bytes[14] = {
+    { REWORKD_CC_MOD_WHEEL,          (uint8_t)offsetof(reworkd_sram_t, mod_wheel) },
+    { REWORKD_CC_SEQ_SWING,          (uint8_t)offsetof(reworkd_sram_t, seq_swing) },
+    { REWORKD_CC_ARP_SWING,          (uint8_t)offsetof(reworkd_sram_t, seq_swing) },
+    { REWORKD_CC_LFO2_CUTOFF_DEPTH,  (uint8_t)offsetof(reworkd_sram_t, lfo_cutoff_depth) },
+    { REWORKD_CC_LFO2_AMP_DEPTH,     (uint8_t)offsetof(reworkd_sram_t, lfo_amp_depth) },
+    { REWORKD_CC_FILTER_RESO_ACCENT, (uint8_t)offsetof(reworkd_sram_t, reso_cc71) },
+    { REWORKD_CC_VCA_RELEASE,        (uint8_t)(offsetof(reworkd_sram_t, vca_adsr) + 3u) },
+    { REWORKD_CC_VCA_ATTACK,         (uint8_t)(offsetof(reworkd_sram_t, vca_adsr) + 0u) },
+    { REWORKD_CC_FILTER_CUTOFF,      (uint8_t)offsetof(reworkd_sram_t, cutoff_cc74) },
+    { REWORKD_CC_VCA_DECAY,          (uint8_t)(offsetof(reworkd_sram_t, vca_adsr) + 1u) },
+    { REWORKD_CC_VCF_DECAY,          (uint8_t)(offsetof(reworkd_sram_t, vcf_adsr) + 1u) },
+    { REWORKD_CC_VCF_SUSTAIN,        (uint8_t)(offsetof(reworkd_sram_t, vcf_adsr) + 2u) },
+    { REWORKD_CC_VCF_RELEASE,        (uint8_t)(offsetof(reworkd_sram_t, vcf_adsr) + 3u) },
+    { REWORKD_CC_VCA_SUSTAIN,        (uint8_t)(offsetof(reworkd_sram_t, vca_adsr) + 2u) }
+};
+
+REWORKD_RO_SEC static const reworkd_cc_bf_map_t reworkd_cc_bitfields[9] = {
+    { REWORKD_CC_LFO2_WAVE,     (uint8_t)offsetof(reworkd_sram_t, lfo_cfg), REWORKD_LFO_WAVE_MASK,      0u, CC_BF_Q5 },
+    { REWORKD_CC_ARP_MODE,      (uint8_t)offsetof(reworkd_sram_t, arp_cfg), REWORKD_ARP_CFG_MODE_MASK,  REWORKD_ARP_CFG_MODE_SHIFT, CC_BF_Q5 },
+    { REWORKD_CC_LFO2_SYNC_DIV, (uint8_t)offsetof(reworkd_sram_t, lfo_cfg), REWORKD_LFO_SYNC_MASK,      REWORKD_LFO_SYNC_SHIFT,     CC_BF_Q6 },
+    { REWORKD_CC_ARP_DIV,       (uint8_t)offsetof(reworkd_sram_t, arp_div), REWORKD_ARP_DIV_MASK,       0u, CC_BF_Q6_DIV },
+    { REWORKD_CC_ARP_OCTAVES,   (uint8_t)offsetof(reworkd_sram_t, arp_cfg), REWORKD_ARP_CFG_OCT_MASK,   REWORKD_ARP_CFG_OCT_SHIFT,  CC_BF_OCT },
+    { REWORKD_CC_ENV_TOPOLOGY,  (uint8_t)offsetof(reworkd_sram_t, lfo_cfg), REWORKD_LFO_DUAL_ENV_BIT,   6u, CC_BF_BOOL },
+    { REWORKD_CC_ARP_TX_ECHO,   (uint8_t)offsetof(reworkd_sram_t, arp_cfg), REWORKD_ARP_CFG_TX_ECHO,    7u, CC_BF_BOOL },
+    { REWORKD_CC_VEL_TO_CUTOFF, (uint8_t)offsetof(reworkd_sram_t, vel_cfg), 0x30u,                      4u, CC_BF_Q4_VEL },
+    { REWORKD_CC_VEL_TO_AMP,    (uint8_t)offsetof(reworkd_sram_t, vel_cfg), 0xC0u,                      6u, CC_BF_Q4_VEL }
+};
 
 REWORKD_MIDI_SEC uint8_t reworkd_midi_clamp7(int32_t val) {
     return vb_midi_clamp7(val);
@@ -25,39 +79,24 @@ REWORKD_MIDI_SEC uint8_t reworkd_midi_is_stock_cc(uint8_t cc) {
     return 0u;
 }
 
+static REWORKD_MIDI_SEC __attribute__((noinline)) uint8_t reworkd_quantize_thresh(uint8_t val, const uint8_t *t, uint8_t n) {
+    uint8_t i;
+    for (i = 0u; i < n; ++i) {
+        if (val <= t[i]) {
+            return i;
+        }
+    }
+    return n;
+}
+
 static REWORKD_MIDI_SEC uint8_t reworkd_quantize_5way(uint8_t val) {
-    if (val <= 25u) {
-        return 0u;
-    }
-    if (val <= 51u) {
-        return 1u;
-    }
-    if (val <= 76u) {
-        return 2u;
-    }
-    if (val <= 101u) {
-        return 3u;
-    }
-    return 4u;
+    REWORKD_RO_SEC static const uint8_t t[4] = { 25u, 51u, 76u, 101u };
+    return reworkd_quantize_thresh(val, t, 4u);
 }
 
 static REWORKD_MIDI_SEC uint8_t reworkd_quantize_6way(uint8_t val) {
-    if (val <= 20u) {
-        return 0u;
-    }
-    if (val <= 42u) {
-        return 1u;
-    }
-    if (val <= 63u) {
-        return 2u;
-    }
-    if (val <= 84u) {
-        return 3u;
-    }
-    if (val <= 106u) {
-        return 4u;
-    }
-    return 5u;
+    REWORKD_RO_SEC static const uint8_t t[5] = { 20u, 42u, 63u, 84u, 106u };
+    return reworkd_quantize_thresh(val, t, 5u);
 }
 
 static REWORKD_MIDI_SEC void reworkd_set_vco_wave_bit(reworkd_sram_t *s, uint8_t vco_idx, uint8_t val) {
@@ -93,6 +132,7 @@ REWORKD_MIDI_SEC void reworkd_midi_cc_dispatch(uint8_t rx_ch, uint8_t cc, uint8_
     if (cc >= REWORKD_CC_ALL_NOTES_OFF && cc <= REWORKD_CC_POLY_ON) {
         uint8_t ch_off = (uint8_t)((rx_ch + 16u - base_ch) % 16u);
         if (rx_ch == base_ch || (s->voice_mode == (uint8_t)VB_VOICE_MULTI_3CH && ch_off < 3u)) {
+panic_off:
             reworkd_arp_flush();
             reworkd_plat_all_notes_off();
             s->vco_notes[0] = REWORKD_NOTE_NONE;
@@ -106,253 +146,110 @@ REWORKD_MIDI_SEC void reworkd_midi_cc_dispatch(uint8_t rx_ch, uint8_t cc, uint8_
         return;
     }
 
-    switch (cc) {
-        case REWORKD_CC_MOD_WHEEL:
-            s->mod_wheel = v;
-            break;
+    if (cc >= REWORKD_CC_VCO1_WAVE && cc <= REWORKD_CC_VCO3_WAVE) {
+        reworkd_set_vco_wave_bit(s, (uint8_t)(cc - REWORKD_CC_VCO1_WAVE), v);
+        return;
+    }
+    if (cc >= REWORKD_CC_VCO1_MUTE && cc <= REWORKD_CC_VCO3_MUTE) {
+        reworkd_set_vco_mute_bit(s, (uint8_t)(cc - REWORKD_CC_VCO1_MUTE), v);
+        return;
+    }
+    if (cc >= REWORKD_CC_VCO1_OCT && cc <= REWORKD_CC_VCO3_OCT) {
+        reworkd_voice_set_vco_oct((uint8_t)(cc - REWORKD_CC_VCO1_OCT), v);
+        return;
+    }
 
-        case REWORKD_CC_MASTER_LEVEL:
-            reworkd_ext_set_level(s, v);
-            break;
-
-        case REWORKD_CC_VOICE_MODE:
-            reworkd_voice_set_mode(v);
-            break;
-
-        case REWORKD_CC_CHORD_TYPE:
-            reworkd_voice_set_chord_type(v);
-            break;
-
-        case REWORKD_CC_ANALOG_DRIFT:
-            reworkd_ext_set_drift(s, v);
-            if (v > 0u) {
-                s->lfo_cfg |= REWORKD_LFO_DRIFT_EN_BIT;
-            } else {
-                s->lfo_cfg &= (uint8_t)(~REWORKD_LFO_DRIFT_EN_BIT);
+    {
+        uint8_t i;
+        for (i = 0u; i < 14u; ++i) {
+            if (reworkd_cc_direct_bytes[i].cc == cc) {
+                ((uint8_t *)s)[reworkd_cc_direct_bytes[i].off] = v;
+                return;
             }
-            break;
-
-        case REWORKD_CC_VCO1_WAVE:
-        case REWORKD_CC_VCO2_WAVE:
-        case REWORKD_CC_VCO3_WAVE:
-            reworkd_set_vco_wave_bit(s, (uint8_t)(cc - REWORKD_CC_VCO1_WAVE), v);
-            break;
-
-        case REWORKD_CC_VCO1_MUTE:
-        case REWORKD_CC_VCO2_MUTE:
-        case REWORKD_CC_VCO3_MUTE:
-            reworkd_set_vco_mute_bit(s, (uint8_t)(cc - REWORKD_CC_VCO1_MUTE), v);
-            break;
-
-        case REWORKD_CC_SEQ_SWING:
-        case REWORKD_CC_ARP_SWING:
-            s->seq_swing = v;
-            break;
-
-        case REWORKD_CC_VEL_ACCENT_THRESH: {
-            uint8_t q = (v >= 127u) ? 15u : (uint8_t)(v / 8u);
-            if (q > 14u && v < 127u) {
-                q = 14u;
-            }
-            s->vel_cfg = (uint8_t)((s->vel_cfg & 0xF0u) | (q & 0x0Fu));
-            break;
         }
-
-        case REWORKD_CC_VEL_TO_CUTOFF: {
-            uint8_t q = (v == 0u) ? 0u : (uint8_t)((v + 42u) / 43u);
-            if (q > 3u) {
-                q = 3u;
-            }
-            s->vel_cfg = (uint8_t)((s->vel_cfg & 0xCFu) | ((q & 0x03u) << 4u));
-            break;
-        }
-
-        case REWORKD_CC_VEL_TO_AMP: {
-            uint8_t q = (v == 0u) ? 0u : (uint8_t)((v + 42u) / 43u);
-            if (q > 3u) {
-                q = 3u;
-            }
-            s->vel_cfg = (uint8_t)((s->vel_cfg & 0x3Fu) | ((q & 0x03u) << 6u));
-            break;
-        }
-
-        case REWORKD_CC_LFO2_WAVE: {
-            uint8_t w = reworkd_quantize_5way(v);
-            s->lfo_cfg = (uint8_t)((s->lfo_cfg & (uint8_t)(~REWORKD_LFO_WAVE_MASK)) | w);
-            break;
-        }
-
-        case REWORKD_CC_LFO2_SYNC_DIV: {
-            uint8_t d = reworkd_quantize_6way(v);
-            s->lfo_cfg = (uint8_t)((s->lfo_cfg & (uint8_t)(~REWORKD_LFO_SYNC_MASK)) |
-                                   ((d << REWORKD_LFO_SYNC_SHIFT) & REWORKD_LFO_SYNC_MASK));
-            break;
-        }
-
-        case REWORKD_CC_LFO2_CUTOFF_DEPTH:
-            s->lfo_cutoff_depth = v;
-            break;
-
-        case REWORKD_CC_LFO2_AMP_DEPTH:
-            s->lfo_amp_depth = v;
-            break;
-
-        case REWORKD_CC_SEQ_VEL_DEFAULT:
-            s->seq_vel_default = (v == 0u) ? 1u : v;
-            break;
-
-        case REWORKD_CC_ENV_TOPOLOGY:
-            if (v >= 64u) {
-                s->lfo_cfg |= REWORKD_LFO_DUAL_ENV_BIT;
-            } else {
-                s->lfo_cfg &= (uint8_t)(~REWORKD_LFO_DUAL_ENV_BIT);
-            }
-            break;
-
-        case REWORKD_CC_FILTER_RESO_ACCENT:
-            s->reso_cc71 = v;
-            break;
-
-        case REWORKD_CC_VCA_RELEASE:
-            s->vca_adsr[3] = v;
-            break;
-
-        case REWORKD_CC_VCA_ATTACK:
-            s->vca_adsr[0] = v;
-            break;
-
-        case REWORKD_CC_FILTER_CUTOFF:
-            s->cutoff_cc74 = v;
-            break;
-
-        case REWORKD_CC_VCA_DECAY:
-            s->vca_adsr[1] = v;
-            break;
-
-        case REWORKD_CC_VCF_DECAY:
-            s->vcf_adsr[1] = v;
-            break;
-
-        case REWORKD_CC_VCF_SUSTAIN:
-            s->vcf_adsr[2] = v;
-            break;
-
-        case REWORKD_CC_VCF_RELEASE:
-            s->vcf_adsr[3] = v;
-            break;
-
-        case REWORKD_CC_VCA_SUSTAIN:
-            s->vca_adsr[2] = v;
-            break;
-
-        case REWORKD_CC_ARP_ENABLE:
-            if (v >= 64u) {
-                s->arp_cfg |= REWORKD_ARP_CFG_ENABLE;
-                if (reworkd_arp_get_state() == (uint8_t)VB_ARP_STATE_DISABLED) {
-                    reworkd_arp_set_state((s->arp_count > 0u)
-                                          ? (uint8_t)VB_ARP_STATE_GATE_ON
-                                          : (uint8_t)VB_ARP_STATE_IDLE);
+        for (i = 0u; i < 9u; ++i) {
+            if (reworkd_cc_bitfields[i].cc == cc) {
+                const reworkd_cc_bf_map_t *b = &reworkd_cc_bitfields[i];
+                uint8_t q = 0u;
+                uint8_t *dst = &((uint8_t *)s)[b->off];
+                if (b->kind == CC_BF_Q5) {
+                    q = reworkd_quantize_5way(v);
+                } else if (b->kind == CC_BF_Q6) {
+                    q = reworkd_quantize_6way(v);
+                } else if (b->kind == CC_BF_Q6_DIV) {
+                    q = (v <= 21u) ? 0u : reworkd_quantize_6way(v);
+                } else if (b->kind == CC_BF_OCT) {
+                    q = (uint8_t)((v >> 5u) & 0x03u);
+                } else if (b->kind == CC_BF_BOOL) {
+                    q = (v >= 64u) ? 1u : 0u;
+                } else {
+                    q = (v == 0u) ? 0u : (uint8_t)((v + 42u) / 43u);
+                    if (q > 3u) {
+                        q = 3u;
+                    }
                 }
-            } else {
-                s->arp_cfg &= (uint8_t)(~REWORKD_ARP_CFG_ENABLE);
+                *dst = (uint8_t)((*dst & (uint8_t)(~b->mask)) | ((uint8_t)(q << b->shift) & b->mask));
+                return;
+            }
+        }
+    }
+
+    if (cc >= REWORKD_CC_ACTIVE_STEP_LOW && cc <= REWORKD_CC_ACTIVE_STEP_HIGH) {
+        uint8_t sh = (uint8_t)((cc - REWORKD_CC_ACTIVE_STEP_LOW) * 7u);
+        uint16_t clr = (cc == REWORKD_CC_ACTIVE_STEP_HIGH) ? 0xC000u : (uint16_t)(0x007Fu << sh);
+        uint16_t val_m = (uint16_t)(((uint16_t)(v & ((cc == REWORKD_CC_ACTIVE_STEP_HIGH) ? 0x03u : 0x7Fu))) << sh);
+        reworkd_plat_set_active_step_mask(clr, val_m);
+        return;
+    }
+
+    if (cc == REWORKD_CC_MASTER_LEVEL) {
+        reworkd_ext_set_level(s, v);
+    } else if (cc == REWORKD_CC_VOICE_MODE) {
+        reworkd_voice_set_mode(v);
+    } else if (cc == REWORKD_CC_CHORD_TYPE) {
+        reworkd_voice_set_chord_type(v);
+    } else if (cc == REWORKD_CC_ANALOG_DRIFT) {
+        reworkd_ext_set_drift(s, v);
+        s->lfo_cfg = (v > 0u)
+                     ? (uint8_t)(s->lfo_cfg | REWORKD_LFO_DRIFT_EN_BIT)
+                     : (uint8_t)(s->lfo_cfg & (uint8_t)(~REWORKD_LFO_DRIFT_EN_BIT));
+    } else if (cc == REWORKD_CC_VEL_ACCENT_THRESH) {
+        uint8_t q = (v >= 127u) ? 15u : ((v >= 120u) ? 14u : (uint8_t)(v >> 3u));
+        s->vel_cfg = (uint8_t)((s->vel_cfg & 0xF0u) | q);
+    } else if (cc == REWORKD_CC_SEQ_VEL_DEFAULT) {
+        s->seq_vel_default = (v == 0u) ? 1u : v;
+    } else if (cc == REWORKD_CC_ARP_ENABLE) {
+        if (v >= 64u) {
+            s->arp_cfg |= REWORKD_ARP_CFG_ENABLE;
+            if (reworkd_arp_get_state() == (uint8_t)VB_ARP_STATE_DISABLED) {
+                reworkd_arp_set_state((s->arp_count > 0u)
+                                      ? (uint8_t)VB_ARP_STATE_GATE_ON
+                                      : (uint8_t)VB_ARP_STATE_IDLE);
+            }
+        } else {
+            s->arp_cfg &= (uint8_t)(~REWORKD_ARP_CFG_ENABLE);
+            reworkd_arp_flush();
+        }
+    } else if (cc == REWORKD_CC_ARP_LATCH) {
+        if (v >= 64u) {
+            s->arp_cfg |= REWORKD_ARP_CFG_LATCH;
+        } else {
+            s->arp_cfg &= (uint8_t)(~REWORKD_ARP_CFG_LATCH);
+            if ((s->arp_div & REWORKD_ARP_LATCHED_HOLD_BIT) != 0u) {
                 reworkd_arp_flush();
-                reworkd_arp_set_state((uint8_t)VB_ARP_STATE_DISABLED);
             }
-            break;
-
-        case REWORKD_CC_ARP_MODE: {
-            uint8_t m = reworkd_quantize_5way(v);
-            s->arp_cfg = (uint8_t)((s->arp_cfg & (uint8_t)(~REWORKD_ARP_CFG_MODE_MASK)) |
-                                   ((m << REWORKD_ARP_CFG_MODE_SHIFT) & REWORKD_ARP_CFG_MODE_MASK));
-            break;
         }
-
-        case REWORKD_CC_ARP_OCTAVES: {
-            uint8_t oct_m1 = (uint8_t)((v >> 5u) & 0x03u);
-            s->arp_cfg = (uint8_t)((s->arp_cfg & (uint8_t)(~REWORKD_ARP_CFG_OCT_MASK)) |
-                                   ((oct_m1 << REWORKD_ARP_CFG_OCT_SHIFT) & REWORKD_ARP_CFG_OCT_MASK));
-            break;
-        }
-
-        case REWORKD_CC_ARP_DIV: {
-            uint8_t d = (v <= 21u) ? 0u : reworkd_quantize_6way(v);
-            s->arp_div = (uint8_t)((s->arp_div & (uint8_t)(~REWORKD_ARP_DIV_MASK)) |
-                                   (d & REWORKD_ARP_DIV_MASK));
-            break;
-        }
-
-        case REWORKD_CC_ARP_LATCH:
-            if (v >= 64u) {
-                s->arp_cfg |= REWORKD_ARP_CFG_LATCH;
-            } else {
-                s->arp_cfg &= (uint8_t)(~REWORKD_ARP_CFG_LATCH);
-                if ((s->arp_div & REWORKD_ARP_LATCHED_HOLD_BIT) != 0u) {
-                    reworkd_arp_flush();
-                }
-            }
-            break;
-
-        case REWORKD_CC_ARP_GATE: {
-            uint16_t pct = (uint16_t)(5u + (((uint32_t)v * 95u) / 127u));
-            if (pct < 5u) {
-                pct = 5u;
-            } else if (pct > 100u) {
-                pct = 100u;
-            }
-            s->arp_gate = (uint8_t)pct;
-            break;
-        }
-
-        case REWORKD_CC_ARP_TX_ECHO:
-            if (v >= 64u) {
-                s->arp_cfg |= REWORKD_ARP_CFG_TX_ECHO;
-            } else {
-                s->arp_cfg &= (uint8_t)(~REWORKD_ARP_CFG_TX_ECHO);
-            }
-            break;
-
-        case REWORKD_CC_VCO1_OCT:
-        case REWORKD_CC_VCO2_OCT:
-        case REWORKD_CC_VCO3_OCT:
-            reworkd_voice_set_vco_oct((uint8_t)(cc - REWORKD_CC_VCO1_OCT), v);
-            break;
-
-        case REWORKD_CC_STEP_VEL_IDX:
-            s->step_edit_idx = (v > 15u) ? 15u : v;
-            break;
-
-        case REWORKD_CC_STEP_VEL_VAL:
-            reworkd_plat_write_step_vel((uint8_t)(s->step_edit_idx & 0x0Fu),
-                                        (v == 0u) ? 1u : v);
-            break;
-
-        case REWORKD_CC_ACTIVE_STEP_LOW:
-            reworkd_plat_set_active_step_mask(0x007Fu, (uint16_t)(v & 0x7Fu));
-            break;
-
-        case REWORKD_CC_ACTIVE_STEP_MID:
-            reworkd_plat_set_active_step_mask(0x3F80u, (uint16_t)(((uint16_t)(v & 0x7Fu)) << 7u));
-            break;
-
-        case REWORKD_CC_ACTIVE_STEP_HIGH:
-            reworkd_plat_set_active_step_mask(0xC000u, (uint16_t)(((uint16_t)(v & 0x03u)) << 14u));
-            break;
-
-        case REWORKD_CC_FLASH_SAVE_REQ:
-            if (v == 127u) {
-                reworkd_request_flash_save();
-            }
-            break;
-
-        case REWORKD_CC_ARP_FLUSH_PANIC:
-            if (v == 127u) {
-                reworkd_arp_flush();
-                reworkd_plat_all_notes_off();
-            }
-            break;
-
-        default:
-            break;
+    } else if (cc == REWORKD_CC_ARP_GATE) {
+        s->arp_gate = (uint8_t)(5u + (((uint32_t)v * 95u) / 127u));
+    } else if (cc == REWORKD_CC_STEP_VEL_IDX) {
+        s->step_edit_idx = (v > 15u) ? 15u : v;
+    } else if (cc == REWORKD_CC_STEP_VEL_VAL) {
+        reworkd_plat_write_step_vel((uint8_t)(s->step_edit_idx & 0x0Fu),
+                                    (v == 0u) ? 1u : v);
+    } else if (cc == REWORKD_CC_FLASH_SAVE_REQ && v == 127u) {
+        reworkd_request_flash_save();
+    } else if (cc == REWORKD_CC_ARP_FLUSH_PANIC && v == 127u) {
+        goto panic_off;
     }
 }
 
@@ -365,6 +262,11 @@ REWORKD_MIDI_SEC void reworkd_program_change(uint8_t pc) {
     if (clamped <= REWORKD_PC_FACTORY_MAX) {
         reworkd_ext_set_program(s, clamped);
         reworkd_plat_load_pattern(clamped);
+        if (clamped <= REWORKD_PC_RAM_MAX) {
+            (void)reworkd_mem_unpack_slot(reworkd_plat_get_active_pat_ptr());
+        } else {
+            reworkd_mem_apply_glob_defaults();
+        }
     }
     /* 16..127: deterministic no-op */
 }

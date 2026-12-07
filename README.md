@@ -20,14 +20,15 @@
 
 Inside the compact Korg Volca Bass chassis sit three real analog oscillators (`VCO1`, `VCO2`, `VCO3`) feeding a raw analog filter and VCA—normally locked together in monophonic unison. **`REWORKD v2.0` ("Volca Bass mk2")** is an open-source custom firmware that unlocks all three oscillators into a paraphonic poly-synth, clock-synced arpeggiator, instant phrase generator, and deep MIDI sound-design engine—flashed straight through the **`SYNC IN`** jack with a standard 3.5 mm audio cable.
 
-Every extended feature starts switched **Off** so your Volca Bass boots and plays 100% like stock Korg `v1.02` out of the box. Flip switches on the front panel via **`FUNC + Power`** (or send MIDI CCs) whenever you want mk2 superpowers—and switch back to official `v1.02` anytime over the same audio cable. **`REWORKD v2.0`** follows a **single rolling `v2.0` (`2.00`) policy**, receiving continuous bugfixes and refinements on `v2.0` as live hardware testing progresses.
+Every extended feature starts switched **Off** so your Volca Bass boots and plays 100% like stock Korg `v1.02` out of the box. Flip switches on the front panel anytime mid-jam with the **Live Mk2 Menu (`Double-Tap FUNC`)** and save per-pattern setups into **`M1..M8`**, set boot defaults via **`FUNC + Power`**, or send MIDI CCs—no reboot and no MIDI cable needed, and you can switch back to official `v1.02` anytime over the same audio cable. **`REWORKD v2.0`** follows a **single rolling `v2.0` (`2.00`) policy**, receiving continuous bugfixes and refinements on `v2.0` as live hardware testing progresses.
 
 ---
 
 ## ✨ What It Unlocks
 
+- **🎛️ Live Mk2 Menu (`Double-Tap FUNC`) & Per-Memory `M1..M8` Save** — Double-tap **`FUNC`** mid-jam (no reboot, no MIDI needed!) to open the live overlay menu. **Hold any pad `1–15` for `0.3 s`** to peek its current setting on the 7-segment display without changing anything, or **short-tap** (`< 0.3 s`) to cycle `Arp`, `Latch` (Pad 5), `Poly3`, `Chord`, `LFO 2.0`, `Dual ADSR`, `Swing`, and `Drift` (`Pad 16` is reserved for future VCO Polyrhythm/Polymeter). Use **`REC`** to save straight into the active Memory (`M1..M8`), **`MEMORY`** to reload the slot, **`PLAY`** to keep edits live in RAM, or **`FUNC`** for a literal Undo!
 - **🎹 Paraphonic `Poly3` & 7 Voice Modes** — Play 3-note analog chords on the touch strip or MIDI keyboard with root-preserving Smart Voice Stealing (`Poly3`), or switch between `Unison`, `Octave`, `Fifth`, `Chord` (8 chord types), `VcoCycle`, and 3-channel `Multi-3Ch`, complete with Single-Trigger and Multi-Trigger envelope modes.
-- **🔁 Built-in Arpeggiator + Live Latch + `Arp-Rec-16`** — Sync to internal clock, `SYNC IN`, or MIDI Clock (`Up`, `Down`, `Up-Down`, `Order`, `Random`; `1–4` octaves; `1/4–1/32` divisions; Swing & Gate). Flip Latch on the fly mid-jam with **`HOLD REC + TAP PLAY`** (`Ltc1`/`Ltc0`), or arm **`REC`** and hold a chord to auto-record a 16-step riff into the sequencer (`Arp-Rec-16`) with automatic disarm at Step 16.
+- **🔁 Built-in Arpeggiator + Live Latch + `Arp-Rec-16`** — Sync to internal clock, `SYNC IN`, or MIDI Clock (`Up`, `Down`, `Up-Down`, `Order`, `Random`; `1–4` octaves; `1/4–1/32` divisions; Swing & Gate). Flip Latch on the fly mid-jam via **Pad 5 (`Ltc1`/`Ltc0`) inside the Live Mk2 Menu** (or `CC 84` / Global Step 10) with **Latch-on-Play** (`PLAY` required, auto-flushes on stop), or arm **`REC`** and hold a chord to auto-record a 16-step riff into the sequencer (`Arp-Rec-16`) with automatic disarm at Step 16.
 - **🎚️ Split Dual ADSR & Dynamic Velocity** — Separate the VCF and VCA envelopes (`dEn1`), shape filter cutoff smoothly over MIDI (`CC 74` with pot-follow bypass until received), and add punchy velocity-to-VCF accent and VCA dynamics (`VLo1`).
 - **🌊 LFO 2.0 & Organic Analog Drift** — Five LFO waveforms (Triangle, Saw Down, Saw Up, Square, Sample & Hold) with `24 PPQN` clock sync, Mod Wheel / Aftertouch depth control, per-VCO waveform/mute/octave overrides, and subtle random analog drift (`drF1`, up to `±15 cents` per trigger).
 - **🎛️ Extended Global Menu (`Steps 9–16`) & 3-Channel `Multi-3Ch` MIDI** — Toggle Arp, Latch, `Poly3`, Dual ADSR, Dynamic Velocity, Analog Drift, and MIDI Echo directly on the Volca Bass panel (`FUNC + Power`), or drive `VCO1`, `VCO2`, and `VCO3` independently from three DAW/sequencer tracks on MIDI channels `N`, `N+1`, and `N+2`.
@@ -70,8 +71,9 @@ Need full troubleshooting tips or step-by-step downgrade instructions back to `v
 | **FSK `SYNC IN` Flashing & `POWER + REC` Check (`2.00` / `P0.08`)** | **✅ Verified Live on Hardware** | Flashed via audio cable into `SYNC IN`; stock touch controller (`P0.08`) stays untouched. |
 | **Boot, Front-Panel Controls, Global Menu (`Steps 1–16`) & Sequencer** | **✅ Verified Live on Hardware** | Stock boot behavior, panel knobs, Global Menu saving, and internal sequencer playback verified. |
 | **16-Key Capacitive Touch Strip + Anti-Stuck & `STEP REC` Hardening** | **✅ Verified Live on Hardware** | Includes `FUNC + pad` and live `OCTAVE` shift anti-stuck note release plus 100% stock `STEP REC` passthrough. |
-| **Built-in Arpeggiator (`Latch-on-Play`, `HOLD REC + TAP PLAY`, `Arp-Rec-16`)** | **✅ Verified Live on Hardware** | Live touch arpeggiator, mid-jam panel Latch toggle (`Ltc1`/`Ltc0`), and 16-step auto-disarming capture verified. |
+| **Built-in Arpeggiator (`Latch-on-Play`, `Arp-Rec-16`)** | **✅ Verified Live on Hardware** | Live touch arpeggiator, Latch-on-Play (holds while `PLAY` runs, auto-flushes on stop), and 16-step auto-disarming capture verified. |
 | **`Poly3` 3-Voice Paraphonic Touch Play** | **✅ Verified Live on Hardware** | Live 3-voice chords from the touch strip with Single-Trigger physical VCO gate unmuting and front-panel VCO group preservation. |
+| **Live Mk2 Menu (`Double-Tap FUNC`) & Per-Memory `M1..M8` Save** | **🧪 Emulator-Verified · Ready for Live Test** | Newly added in rolling `v2.0`: double-tap `FUNC` entry, Hold-to-Peek (`0.3 s`) / Tap-to-Cycle across Pads `1–15` (including Pad 5 Latch), 4-button workflow (`REC`, `MEMORY`, `PLAY`, `FUNC` Undo), and per-memory `M1..M8` persistence verified in ARM Cortex-M3 emulation & C11 host simulation; awaiting live hardware confirmation. |
 | **External MIDI DIN IN / OUT & MIDI-Driven Features** | **🧪 Emulator-Verified · Untested Live** | **NOT yet tested on physical hardware MIDI DIN.** Covers `Multi-3Ch`, extended MIDI CCs (`CC 1, 14–26, 31, 46, 70–119`), `Program Change 0–15`, External `24 PPQN` MIDI Clock sync, `MIDI TX Echo`, Split Dual ADSR via CC, `LFO 2.0` via CC, and Analog Drift via CC. |
 
 > [!CAUTION]
@@ -107,8 +109,8 @@ python tests/test_cortex_m3_unicorn.py --json
 ```
 
 ### Verification Summary
-- **Host C11 Simulation:** `7/7` test suites passing (`-std=c11 -Wall -Wextra -Werror -pedantic -Wvla`).
-- **ARM Cortex-M3 Binary Emulation:** `8/8` Unicorn scenarios passing with bounded ISR cycle budgets, zero illegal memory writes, and an untouched Cypress `PSoC 1` touch controller image (`P0.08`).
+- **Host C11 Simulation:** `8/8` test suites passing in CI (`-std=c11 -Wall -Wextra -Werror -pedantic -Wvla`).
+- **ARM Cortex-M3 Binary Emulation:** `9/9` Unicorn scenarios passing with bounded interrupt budgets, zero illegal memory writes, and an untouched Cypress `PSoC 1` touch controller image (`P0.08`).
 - Full engineering ledger and live-discovered bugfix notes are documented in [`EMULATION-REPORT.md`](./EMULATION-REPORT.md).
 
 </details>
@@ -119,7 +121,7 @@ python tests/test_cortex_m3_unicorn.py --json
 
 | Document | What You'll Find Inside |
 | :--- | :--- |
-| [**`USAGE.md`**](./USAGE.md) | 5-minute jam recipes (no MIDI needed!), Global Menu `Steps 1–16`, 7 Voice Modes, Arpeggiator (`HOLD REC + TAP PLAY`, `Arp-Rec-16`), Dual ADSR, and LFO 2.0 |
+| [**`USAGE.md`**](./USAGE.md) | 5-minute jam recipes (no MIDI needed!), Live Mk2 Menu (`Double-Tap FUNC` & Per-Memory `M1..M8`), Global Menu `Steps 1–16`, 7 Voice Modes, Arpeggiator (`Arp-Rec-16`), Dual ADSR, and LFO 2.0 |
 | [**`FLASHING.md`**](./FLASHING.md) | Before-you-start checklist, 3-minute `SYNC IN` flashing, `POWER + REC` check (`2.00` / `P0.08`), returning to stock `v1.02`, BYO-ROM build, and troubleshooting |
 | [**`MIDI-MAP.md`**](./MIDI-MAP.md) | Complete 1:1 MIDI CC reference (`48` `REWORKD` CCs + stock CCs), `Program Change 0–15`, and Global Menu flags *(MIDI DIN untested live)* |
 | [**`DISCLAIMER.md`**](./DISCLAIMER.md) | Full legal disclaimer, bricking risk notice, and clean-room binary policy (**EN + ES**) |

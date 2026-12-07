@@ -1,8 +1,8 @@
 # `REWORKD v2.0` ("Volca Bass mk2") User Guide
 
 > [!CAUTION]
-> **BETA / WIP (`First Live Hardware Tested`) — NO WARRANTY — FLASH AT YOUR OWN RISK.**
-> FSK flashing, boot, Global Menu `Steps 1..16`, the 16-key touch strip (with anti-stuck & `STEP REC` hardening), the Arpeggiator (`Latch-on-Play`, `HOLD REC + TAP PLAY`, `Arp-Rec-16`), and touch `Poly3` have been **verified live on a physical Korg Volca Bass**. **External MIDI DIN IN / OUT has still NOT been tested on physical hardware (`UNTESTED LIVE`)** — all MIDI-only CCs, `Multi-3Ch`, and MIDI clock sync are verified in C11 simulation and ARM Cortex-M3 emulation only. Read [`DISCLAIMER.md`](./DISCLAIMER.md) before flashing.
+> **BETA / WIP (`Live Hardware Beta`) — NO WARRANTY — FLASH AT YOUR OWN RISK.**
+> FSK flashing, boot, Global Menu `Steps 1..16`, the 16-key touch strip (with anti-stuck & `STEP REC` hardening), the Arpeggiator (`Latch-on-Play`, `Arp-Rec-16`), and touch `Poly3` have been **verified live on a physical Korg Volca Bass**. The **Live Mk2 Menu (`Double-Tap FUNC`) & Per-Memory `M1..M8` Save** are newly added in rolling `v2.0` (verified in ARM Cortex-M3 emulation & C11 host simulation, ready for live hardware test). **External MIDI DIN IN / OUT has still NOT been tested on physical hardware (`UNTESTED LIVE`)** — all MIDI-only CCs, `Multi-3Ch`, and MIDI clock sync are verified in C11 simulation and ARM Cortex-M3 emulation only. Read [`DISCLAIMER.md`](./DISCLAIMER.md) before flashing.
 
 `REWORKD v2.0` ("**Volca Bass mk2**") follows a **single rolling `v2.0` (`2.00`) version policy**. Every new feature starts disabled (`0`) in the extended Global Menu (`FUNC + Power`) so your Volca Bass behaves like stock `v1.02` until you enable the modes you want.
 
@@ -19,11 +19,12 @@ Just flashed `REWORKD v2.0`? Try these three live-verified workflows right on th
 4. Press **`REC`** to save to Flash, then reboot normally.
 5. Toggle **`FUNC + SUSTAIN ON`** (Step `11`) or switch **`AMP EG`** off on the front panel so all three analog voices ring out cleanly when you hold up to 3 keys on the touch strip!
 
-### 2. Acid Arp + Live Latch (`HOLD REC + TAP PLAY`) *(Verified Live)*
-1. In **`FUNC + Power`**, tap **Step `9`** to **`ArP1`** (Arpeggiator On), press **`REC`** to save, and reboot normally.
-2. Press **`PLAY`** (or clock your Volca via `SYNC IN`) to start transport.
-3. While playing, **hold `REC` and tap `PLAY`** on the front panel—the display flashes **`Ltc1`** (Latch On) or **`Ltc0`** (Latch Off) on the fly without stopping playback, arming recording, or rebooting!
-4. Play a 2- or 3-note chord on the touch strip and lift your fingers—the latched pattern keeps grooving in sync. Press **`PLAY`** to stop and latched notes clear automatically.
+### 2. Live Mk2 Menu: Double-Tap `FUNC`, Hold-to-Peek & Acid Latch *(Emulator-Verified · Ready for Live Test)*
+1. In normal Play mode, **double-tap `FUNC`** — the `FUNC` LED blinks and the display reads **`Mh2 `** (no reboot or MIDI needed!).
+2. **Hold Pad `4`** or **Pad `5`** for **`0.3 s`** to **peek** its current value on the 7-segment display without changing anything, then lift your finger.
+3. **Short-tap** (`< 0.3 s`) **Pad `1`** until it shows **`ArP1`** (Arpeggiator On) and **Pad `5`** until it shows **`Ltc1`** (Latch On).
+4. Press **`REC`** to save straight into your active Memory slot (`M1..M8` — e.g. **`S M1`**) and exit, or press **`PLAY`** (**`LIVE`**) to keep the edit in RAM just for this jam.
+5. Press **`PLAY`** (or clock via `SYNC IN`) and play a 2- or 3-note chord on the touch strip—**Latch-on-Play** keeps grooving in sync and auto-flushes as soon as you stop **`PLAY`**.
 
 ### 3. Record a 16-Step Arp Riff in One Take (`Arp-Rec-16`) *(Verified Live)*
 1. Enable **Step `9`** (**`ArP1`**) in `FUNC + Power` (keep Latch either `Ltc0` or `Ltc1`).
@@ -32,6 +33,51 @@ Just flashed `REWORKD v2.0`? Try these three live-verified workflows right on th
    - If stopped, `REWORKD` automatically starts **`PLAY`** from Step 1.
    - It writes **16 exact Arpeggiator steps** into your active sequencer pattern.
    - At **Step 16**, `REWORKD` automatically disarms **`REC`** and flushes the Arp so your new 16-step sequence loops cleanly!
+
+---
+
+## 🎛️ Live Mk2 Menu (`Double-Tap FUNC`) & Per-Memory Save (`M1..M8`) *(Emulator-Verified · Ready for Live Test)*
+
+Adjust any `REWORKD` mk2 parameter live on the panel without rebooting or connecting MIDI—and save distinct mk2 configurations into each of your 8 Volca Bass pattern memories (**`M1..M8`**).
+
+### Entry, Hold-to-Peek & Tap-to-Cycle
+- **Open (`Double-Tap FUNC`):** In normal Play mode, double-tap **`FUNC`** within `~350 ms`. The `FUNC` LED begins blinking, the 7-segment display shows **`Mh2 `**, and Step LEDs `1..16` light up for any parameter changed from its default. *(Combo-safe: holding `FUNC` + tapping a pad such as `FUNC + 11` Sustain or `FUNC + REC` Step Rec cancels the double-tap window so normal `FUNC` shortcuts still work cleanly.)*
+- **Hold-to-Peek (`>= 300 ms`):** Press and hold any pad **`1–15`** for `0.3 s` to inspect its current value on the 7-segment display **without changing it**. Release the pad and the value stays untouched.
+- **Tap-to-Cycle (`< 300 ms`):** Short-tap any pad **`1–15`** to step to the next option and display the new 7-segment code immediately.
+
+### The 4 Control Buttons Inside Mk2 Menu
+
+| Button | 7-Segment Display | Action |
+| :--- | :---: | :--- |
+| **`REC`** | **`S M1`** .. **`S M8`** | Packs all Mk2 settings into the active Memory slot (`M1..M8`), safely defers Flash commit if playing (or saves immediately if stopped), and exits. |
+| **`MEMORY`** | **`rLd `** | Reloads the saved Mk2 configuration for the active Memory slot (`M1..M8`, or Global defaults if empty) and **stays inside** the Mk2 Menu. |
+| **`PLAY`** | **`LIVE`** | Keeps your current edits active in RAM for the current session without writing to Flash, and exits. |
+| **`FUNC`** | **`Undo`** | **Literal Undo:** restores the exact snapshot captured when you entered the Mk2 Menu, discarding changes, and exits. |
+
+### Full 16-Pad Reference Table
+
+| Pad | Parameter | Exact 7-Segment Values | Notes |
+| :---: | :--- | :--- | :--- |
+| **1** | **Arp Enable** | `ArPo`, `ArP1` | Off / On |
+| **2** | **Arp Mode** | `UP  `, `dn  `, `Ud  `, `ordr`, `rnd ` | Up, Down, Up-Down, Order, Random |
+| **3** | **Arp Octaves** | `oc 1`, `oc 2`, `oc 3`, `oc 4` | `1–4` octaves |
+| **4** | **Arp Division** | `d  4`, `d  8`, `d 8t`, `d 16`, `d16t`, `d 32` | `1/4`, `1/8`, `1/8T`, `1/16`, `1/16T`, `1/32` |
+| **5** | **Arp Latch** | `Ltc0`, `Ltc1` | Momentary / Latch-on-Play (`PLAY` required) |
+| **6** | **Arp Gate** | `Gt25`, `Gt50`, `Gt75`, `Gt95` | `25%`, `50%`, `75%`, `95%` gate length |
+| **7** | **Swing** | `S 50`, `S 55`, `S 60`, `S 66`, `S 72` | `50%` straight up to `72%` heavy swing |
+| **8** | **Voice Mode** | `UnIS`, `PLy3`, `oct `, `5th `, `Chrd`, `CycL`, `3Ch ` | `Unison`, `Poly3`, `Octave`, `Fifth`, `Chord`, `VcoCycle`, `Multi-3Ch` |
+| **9** | **Chord Type** | `MAJ `, `MIn `, `SuS2`, `SuS4`, `MAJ7`, `MIn7`, `doM7`, `dIM ` | Active when Pad 8 is set to `Chrd` |
+| **10** | **EG Trigger** | `SngL`, `MLtI` | Single-Trigger / Multi-Trigger |
+| **11** | **LFO Wave** | `trI `, `SAdn`, `SAUP`, `Sqr `, `S-H ` | Triangle, Saw Down, Saw Up, Square, Sample & Hold |
+| **12** | **LFO Sync** | `FrEE`, `1- 4`, `1- 8`, `1-8t`, `1-16`, `1-32` | Free-run or `24 PPQN` clock divisions |
+| **13** | **LFO Cutoff Depth** | `Ld 0`, `Ld32`, `Ld64`, `Ld96`, `Ld12` | Depths `0`, `32`, `64`, `96`, `127` (`Ld12`) |
+| **14** | **Dual ADSR** | `dEn0`, `dEn1` | Shared Stock EG / Split VCF+VCA ADSR |
+| **15** | **Analog Drift** | `drF0`, `drF1`, `drF2`, `drF3` | Off / Subtle / Medium / Heavy VCO drift |
+| **16** | **Reserved** | `----` | **Reserved for future VCO Polyrhythm / Polymeter** |
+
+### Per-Memory `M1..M8` Persistence
+- **Automatic Save & Recall:** Saving a pattern via **`FUNC + MEMORY + 1..8`** (or pressing **`REC`** inside the Live Mk2 Menu) stores your Mk2 settings inside that Memory slot (`M1..M8`). Recalling a pattern with **`MEMORY + 1..8`** (or MIDI `Program Change 0..7`) automatically restores that slot's Mk2 settings.
+- **Clean Global Fallback:** Any stock or previously saved slot without a Mk2 block falls back cleanly to your **Global Menu (`FUNC + Power`)** defaults.
 
 ---
 
@@ -120,7 +166,7 @@ In paraphonic modes (`Poly3`, `VcoCycle`, `Chord`, `Multi-3Ch`):
 
 ## 3. Built-in Clock-Synced Arpeggiator (`CC 80..87`, `CC 119`)
 
-The arpeggiator queues up to `16` notes and runs locked to `24 PPQN` (internal clock, `SYNC IN`, or MIDI Clock). Panel touch operation (`ArP1`, Latch-on-Play, `HOLD REC + TAP PLAY`, and `Arp-Rec-16`) is **verified live on hardware**; MIDI CCs and External MIDI IN/OUT remain **untested live**.
+The arpeggiator queues up to `16` notes and runs locked to `24 PPQN` (internal clock, `SYNC IN`, or MIDI Clock). Panel touch operation (`ArP1`, Latch-on-Play, and `Arp-Rec-16`) is **verified live on hardware**; the Live Mk2 Menu Latch toggle (Pad 5 `Ltc1`/`Ltc0`), MIDI CCs, and External MIDI IN/OUT are verified in emulation/host tests and await live hardware confirmation.
 
 | CC # | Parameter | Values | Behavior |
 | :---: | :--- | :--- | :--- |
@@ -128,18 +174,18 @@ The arpeggiator queues up to `16` notes and runs locked to `24 PPQN` (internal c
 | **`81`** | **Arp Mode** | `0..25`: `Up` · `26..51`: `Down` · `52..76`: `Up-Down` · `77..101`: `Order` · `102..127`: `Random` | `Up/Down/Up-Down` sort by ascending pitch; `Order` follows the order you played them; `Random` picks pseudo-random steps. |
 | **`82`** | **Octaves** | `0..31`: `1` · `32..63`: `2` · `64..95`: `3` · `96..127`: `4` | Transposes successive cycles by `+12 * oct` semitones (clamped to MIDI `0..127`). |
 | **`83`** | **Division** | `0..21`: `1/4` (`24` ticks) · `22..42`: `1/8` (`12`) · `43..63`: `1/8T` (`8`) · `64..84`: `1/16` (`6`) · `85..106`: `1/16T` (`4`) · `107..127`: `1/32` (`3`) | Step length in `24 PPQN` clock ticks. |
-| **`84`** | **Latch / Hold** | `0..63`: Off · `64..127`: On | Holds notes only while `PLAY` is running (**Latch-on-Play**) and auto-flushes when `PLAY` stops; playing a new note after releasing all keys replaces the latched chord. Also toggleable live via **`HOLD REC + TAP PLAY`**. |
+| **`84`** | **Latch / Hold** | `0..63`: Off · `64..127`: On | Holds notes only while `PLAY` is running (**Latch-on-Play**) and auto-flushes when `PLAY` stops; playing a new note after releasing all keys replaces the latched chord. Also toggleable on the panel via **Pad 5 (`Ltc1`/`Ltc0`) inside the Live Mk2 Menu (`Double-Tap FUNC`)** or Global Step `10`. |
 | **`85`** | **Gate Length** | `0..127` -> `5%..100%` | Gate duration percentage per step. |
 | **`86`** | **Arp Swing** | `0..127` -> `50%..75%` | Shares Swing with `CC 23`; shifts odd steps while keeping two-step timing steady. |
 | **`87`** | **MIDI TX Echo** | `0..63`: Local · `64..127`: MIDI OUT Echo | Emits arpeggiated `Note-On` / `Note-Off` messages on MIDI OUT when enabled *(Untested live)*. |
 | **`119`** | **Flush / Panic** | `127`: Flush | Clears arp queues, releases Latch, and triggers `All Notes Off`. |
 
-### 3.1 Live Touch Arp Workflow: Latch-on-Play, Panel Toggle & `Arp-Rec-16` *(Verified Live)*
+### 3.1 Live Touch Arp Workflow: Latch-on-Play, Mk2 Menu Pad 5 & `Arp-Rec-16`
 
-- **16-Key Touch Strip:** When the arpeggiator is enabled (`ArP1` or `CC 80 >= 64`), pressing touch keys `1..16` in normal Play mode feeds notes directly into the arpeggiator queue.
-- **Latch-on-Play (`PLAY` Required):** Arp Latch (`Ltc1` or `CC 84 >= 64`) **only holds notes while `PLAY` is running**. While stopped, releasing keys behaves momentarily; stopping `PLAY` while notes are latched automatically flushes the arp buffer and silences active notes.
-- **Live Panel Latch Toggle (`HOLD REC + TAP PLAY`):** In normal Play mode (without holding `FUNC`), hold **`REC`** and tap **`PLAY`** to toggle Arp Latch on the fly. The 7-segment display shows **`Ltc1`** (Latch On) or **`Ltc0`** (Latch Off) without toggling playback, leaving `REC` armed, or opening the Global Menu.
-- **`Arp-Rec-16` (Arpeggiator -> Internal 16-Step Sequencer):** Arm **`REC`** (while stopped or playing) and play a chord on the 16-key touch keyboard:
+- **16-Key Touch Strip *(Verified Live)*:** When the arpeggiator is enabled (`ArP1`, Mk2 Menu Pad 1, or `CC 80 >= 64`), pressing touch keys `1..16` in normal Play mode feeds notes directly into the arpeggiator queue.
+- **Latch-on-Play (`PLAY` Required) *(Verified Live)*:** Arp Latch (`Ltc1` or `CC 84 >= 64`) **only holds notes while `PLAY` is running**. While stopped, releasing keys behaves momentarily; stopping `PLAY` while notes are latched automatically flushes the arp buffer and silences active notes.
+- **Panel Latch Toggle (Live Mk2 Menu Pad 5) *(Emulator-Verified · Ready for Live Test)*:** Double-tap **`FUNC`** (`Mh2 `), short-tap **Pad `5`** to flip between **`Ltc1`** (Latch On) and **`Ltc0`** (Latch Off), and press **`PLAY`** (`LIVE`) to stay in RAM or **`REC`** (`S M1..S M8`) to save per memory slot. (You can also set boot Latch via Global Step `10` or `CC 84`.)
+- **`Arp-Rec-16` (Arpeggiator -> Internal 16-Step Sequencer) *(Verified Live)*:** Arm **`REC`** (while stopped or playing) and play a chord on the 16-key touch keyboard:
   1. If `PLAY` is stopped, `REWORKD` automatically starts **`PLAY`** from Step 1.
   2. The sequencer records **16 exact Arp steps** into the active pattern.
   3. At **Step 16**, `REWORKD` automatically disarms **`REC`** and flushes the Arp so your freshly recorded 16-step sequence loops cleanly without overlapping notes. *(Manually disarming `REC` or stopping `PLAY` earlier cleanly cancels `Arp-Rec-16`.)*

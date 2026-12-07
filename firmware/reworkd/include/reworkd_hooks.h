@@ -69,6 +69,46 @@ void     reworkd_plat_set_dsp_vca_mod(int32_t amp_offset);
 uint8_t  reworkd_plat_is_playing(void);
 uint8_t  reworkd_plat_is_rec_armed(void);
 void     reworkd_plat_seq_transport(uint8_t cmd);
+uint8_t  reworkd_plat_now_4ms(void);
+void     reworkd_plat_set_func_led_blink(uint8_t enable);
+void     reworkd_plat_set_step_leds(uint16_t mask16);
+void     reworkd_plat_restore_panel_leds(void);
+uint8_t  reworkd_plat_get_active_mem_slot(void);
+uint8_t *reworkd_plat_get_active_pat_ptr(void);
+uint8_t *reworkd_plat_get_ram_bank_slot_ptr(uint8_t slot_0_7);
+void     reworkd_plat_copy_256b(void *dst, const void *src);
+
+#ifdef REWORKD_TARGET_TMPM330
+static inline void reworkd_plat_copy_raw(void *dst, const void *src, uint32_t len) {
+    ((void (*)(void *, const void *, uint32_t))(0x0000A068u | 1u))(dst, src, len);
+}
+static inline uint8_t reworkd_plat_get_ui_mode(void) {
+    return *(volatile const uint8_t *)(REWORKD_RAM_TOUCH_STATE_ADDR + 0x0Fu);
+}
+static inline uint16_t reworkd_plat_get_touch_shadow(void) {
+    return *(volatile const uint16_t *)(REWORKD_RAM_TOUCH_STATE_ADDR + 0x14u);
+}
+static inline void reworkd_plat_set_touch_shadow(uint16_t mask) {
+    *(volatile uint16_t *)(REWORKD_RAM_TOUCH_STATE_ADDR + 0x14u) = mask;
+}
+static inline void reworkd_plat_stock_touch_led(uint16_t mask) {
+    ((void (*)(uint32_t))(0x000053F8u | 1u))((uint32_t)mask);
+}
+static inline void reworkd_plat_stock_touch(uint16_t touch_mask, uint8_t extra) {
+    ((void (*)(uint16_t, uint8_t))(0x00007D58u | 1u))(touch_mask, extra);
+}
+static inline void reworkd_plat_stock_button(uint32_t btn_idx, uint32_t pressed) {
+    ((void (*)(uint32_t, uint32_t))(0x00007AC8u | 1u))(btn_idx, pressed);
+}
+#else
+void     reworkd_plat_copy_raw(void *dst, const void *src, uint32_t len);
+uint8_t  reworkd_plat_get_ui_mode(void);
+uint16_t reworkd_plat_get_touch_shadow(void);
+void     reworkd_plat_set_touch_shadow(uint16_t mask);
+void     reworkd_plat_stock_touch_led(uint16_t mask);
+void     reworkd_plat_stock_touch(uint16_t touch_mask, uint8_t extra);
+void     reworkd_plat_stock_button(uint32_t btn_idx, uint32_t pressed);
+#endif
 
 /* ------------------------------------------------------------------------- */
 /* Core REWORKD C11 Functions (Shared between Cortex-M3 & Host Static Lib)   */
@@ -124,6 +164,27 @@ void        reworkd_lfo2_ppqn_tick(void);
 int8_t      reworkd_lfo2_sample_bipolar(void);
 uint32_t    reworkd_dsp_isr_fast(uint32_t raw_filter_pwm);
 void        reworkd_step_tx_hook(uint8_t note, uint8_t step_idx);
+
+/* reworkd_mk2_menu.c */
+void        reworkd_mem_pack_bytes(uint8_t out16[16]);
+uint8_t     reworkd_mem_unpack_bytes(const uint8_t in16[16]);
+void        reworkd_mem_apply_glob_defaults(void);
+uint8_t     reworkd_mem_unpack_slot(const uint8_t *slot_256b);
+void        reworkd_c_mem_save_hook(void *dst, const void *src, uint32_t len);
+void        reworkd_c_mem_load_hook(void *dst, const void *src, uint32_t len);
+
+uint16_t    reworkd_mk2_led_mask(void);
+const char *reworkd_mk2_format_pad_val(uint8_t pad_0_15);
+uint8_t     reworkd_mk2_is_open(void);
+void        reworkd_mk2_menu_tick(void);
+uint8_t     reworkd_mk2_handle_button(uint32_t btn_idx, uint32_t pressed,
+                                      uint8_t ui_mode, uint16_t touch_mask);
+uint8_t     reworkd_mk2_handle_touch(uint16_t touch_mask, uint16_t prev_mask);
+
+/* Shared UI entry points (exercised identically on TMPM330 and Host Sim) */
+uint8_t     reworkd_ui_on_button_event(uint32_t btn_idx, uint32_t pressed);
+uint8_t     reworkd_ui_on_touch_event(uint16_t touch_mask, uint8_t extra);
+void        reworkd_ui_on_main_tick(void);
 
 #ifdef __cplusplus
 }
