@@ -19,7 +19,7 @@ const CAVE_ORIGIN = 0x0000B800;
 const CAVE_END = 0x0000DFFF;
 const CAVE_MAX_BYTES = 10240;
 const SRAM_ORIGIN = 0x20001BB4;
-const SRAM_EXACT_BYTES = 96;
+const SRAM_EXACT_BYTES = 116;
 const PSOC_START = 0x0000E000;
 const EXPECTED_DEVICE_ID = 0xFF002FB2;
 const PSOC_STOCK_SHA256 = 'de7d3bdcf3965cc812f28e4545771031ca6d62ea7cf6b199e62d62e5204a703c';
@@ -407,7 +407,8 @@ function buildHalLibraries(zigExe, outDir) {
     '-target', 'thumb-freestanding-eabi',
     '-mcpu=cortex_m3',
     '-std=c11',
-    '-Os',
+    '-Oz',
+    '-flto',
     '-ffreestanding', '-fno-builtin', '-fno-exceptions',
     '-fdata-sections', '-ffunction-sections',
     '-Wall', '-Wextra', '-Werror', '-pedantic', '-Wvla',
@@ -519,7 +520,8 @@ function buildThumb2Firmware(zigExe, outDir, halTmpmArchive) {
   const cflags = [
     '-target', 'thumb-freestanding-eabi',
     '-mcpu=cortex_m3',
-    '-Os',
+    '-Oz',
+    '-flto',
     '-std=c11',
     '-Wall', '-Wextra', '-Werror', '-pedantic', '-Wvla',
     '-ffreestanding', '-fno-builtin', '-fno-exceptions',
@@ -549,6 +551,7 @@ function buildThumb2Firmware(zigExe, outDir, halTmpmArchive) {
       '-nostdlib',
       '-Wl,--gc-sections',
       '-Wl,-e,reworkd_entry_table',
+      '-flto',
       '-T', ldScript,
       ...objs,
       halTmpmArchive,

@@ -252,9 +252,23 @@ uint8_t reworkd_plat_now_4ms(void) {
     return (g_sim_ctx != NULL) ? g_sim_ctx->sim_time_4ms : 0u;
 }
 
+uint8_t reworkd_plat_now_16ms(void) {
+    return (g_sim_ctx != NULL) ? (uint8_t)(g_sim_ctx->sim_ticks_4ms >> 2u) : 0u;
+}
+
+uint8_t reworkd_plat_get_seq_step(void) {
+    return (g_sim_ctx != NULL) ? (uint8_t)(g_sim_ctx->seq_step & 0x0Fu) : 0u;
+}
+
 void reworkd_plat_set_func_led_blink(uint8_t enable) {
     if (g_sim_ctx != NULL) {
         g_sim_ctx->func_led_blink = (enable != 0u) ? 1u : 0u;
+    }
+}
+
+void reworkd_plat_set_step_mode_led(uint8_t on) {
+    if (g_sim_ctx != NULL) {
+        g_sim_ctx->step_mode_led = (on != 0u) ? 1u : 0u;
     }
 }
 
@@ -267,7 +281,19 @@ void reworkd_plat_set_step_leds(uint16_t mask16) {
 void reworkd_plat_restore_panel_leds(void) {
     if (g_sim_ctx != NULL) {
         g_sim_ctx->step_leds_mask = 0u;
+        g_sim_ctx->step_mode_led = 0u;
     }
+}
+
+void reworkd_plat_load_memory_slot(uint8_t slot_0_7) {
+    uint8_t slot = (uint8_t)(slot_0_7 & 0x07u);
+    if (g_sim_ctx == NULL) {
+        return;
+    }
+    reworkd_plat_copy_256b(g_sim_ctx->active_pattern, g_sim_ctx->ram_patterns[slot]);
+    g_sim_ctx->active_mem_slot = slot;
+    (void)reworkd_mem_unpack_slot(g_sim_ctx->active_pattern);
+    g_sim_ctx->mem_load_count += 1u;
 }
 
 uint8_t reworkd_plat_get_active_mem_slot(void) {
@@ -391,6 +417,7 @@ uint8_t reworkd_sim_touch_update(uint16_t touch_mask) {
 void reworkd_sim_clock_tick(void) {
     reworkd_arp_ppqn_tick();
     reworkd_lfo2_ppqn_tick();
+    reworkd_mk2_on_clock_tick();
 }
 
 uint32_t reworkd_sim_dsp_isr_fast(uint32_t raw_filter_pwm) {
@@ -416,6 +443,7 @@ void reworkd_sim_main_poll(void) {
 void reworkd_sim_advance_4ms(reworkd_sim_ctx_t *ctx, uint8_t delta) {
     if (ctx != NULL) {
         ctx->sim_time_4ms = (uint8_t)(ctx->sim_time_4ms + delta);
+        ctx->sim_ticks_4ms += (uint32_t)delta;
     }
 }
 

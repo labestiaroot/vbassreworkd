@@ -48,7 +48,7 @@ extern "C" {
 #define VB_REWORKD_SRAM_BASE          0x20001BB4u
 #define VB_REWORKD_SRAM_PRIMARY_END   0x20001C00u
 #define VB_REWORKD_SRAM_EXT_END       0x20001C80u
-#define VB_REWORKD_SRAM_MAX_BYTES     96u /* 0x20001BB4..0x20001C13 (76 B core + 20 B Mk2 menu) */
+#define VB_REWORKD_SRAM_MAX_BYTES     116u /* 0x20001BB4..0x20001C27 (76 B core + 40 B Mk2 menu) */
 
 #define VB_GLOB_MAGIC_U32             0x424F4C47u /* 'GLOB' LE */
 #define VB_PATTERN_MAGIC_U32          0x00014553u /* "SE\x01\x00" LE */
@@ -148,7 +148,7 @@ typedef struct vb_glob_record {
     uint32_t trailer;             /* 0xFC: 0x424F4C47 ('GLOB') */
 } vb_glob_record_t;
 
-/* Exact 96-byte REWORKD SRAM layout mapped at 0x20001BB4..0x20001C13 (ADR-003 + Mk2 Menu). */
+/* Exact 116-byte REWORKD SRAM layout mapped at 0x20001BB4..0x20001C27 (ADR-003 + Mk2 Menu Pro). */
 typedef struct vb_reworkd_sram {
     uint16_t magic;               /* +0x00: 0x5257 ('RW') */
     uint8_t  voice_mode;          /* +0x02: vb_voice_mode_t (0..6) */
@@ -188,6 +188,11 @@ typedef struct vb_reworkd_sram {
     uint8_t  mk2_held_pad;        /* +0x4E: 0..15 held pad inside Mk2 menu, or 0xFF none */
     uint8_t  mk2_hold_t4ms;       /* +0x4F: 4ms tick of pad press inside Mk2 menu */
     uint8_t  mk2_undo_snap[16];   /* +0x50..+0x5F: 16-byte pre-menu RAM snapshot for FUNC literal Undo */
+    uint8_t  mk2_flags2;          /* +0x60: b0 LIVE_APPLY, b1 LIVE_DIRTY, b2 PEND_BAR_APPLY, b3 PEND_BAR_SAVE, b4 MEM_HELD, b5 MEM_COMBO, b6 FUNC_PASS, b7 FUNC_MENU_HELD */
+    uint8_t  mk2_live_t16ms;      /* +0x61: 16ms tick of last draft edit (from 0x20000214 >> 5) */
+    uint8_t  mk2_prev_step;       /* +0x62: last synth[0x0C] seq step (0..15), init 0xFF */
+    uint8_t  mk2_pending_slot;    /* +0x63: memory slot (0..7) for pending bar-end save, init 0xFF */
+    uint8_t  mk2_draft[16];       /* +0x64..+0x73: staged Mk2 draft buffer ('M','2'..XOR) */
 } vb_reworkd_sram_t;
 
 /* ------------------------------------------------------------------------- */

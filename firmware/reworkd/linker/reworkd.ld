@@ -1,13 +1,13 @@
 /* REWORKD Custom Firmware Linker Script (Toshiba TMPM330 Cortex-M3)
  * Code Cave: 0x0000B800..0x0000DFFF (10,240 bytes max)
- * SRAM     : 0x20001BB4..0x20001C13 (96 bytes exact, preserves 1,004 B MSP stack)
+ * SRAM     : 0x20001BB4..0x20001C27 (116 bytes exact, preserves 984 B MSP stack)
  * Protected PSoC 1 M8C sub-MCU firmware region is strictly forbidden; payload ends <= 0xDFFF.
  */
 
 MEMORY
 {
   CAVE (rx)         : ORIGIN = 0x0000B800, LENGTH = 10240
-  REWORKD_SRAM (rw) : ORIGIN = 0x20001BB4, LENGTH = 96
+  REWORKD_SRAM (rw) : ORIGIN = 0x20001BB4, LENGTH = 116
 }
 
 ENTRY(reworkd_entry_table)
@@ -83,8 +83,8 @@ ASSERT(((_reworkd_cave_end - ORIGIN(CAVE)) <= LENGTH(CAVE)),
        "REWORKD payload exceeds 10240-byte code cave limit")
 ASSERT((_reworkd_cave_end <= (ORIGIN(CAVE) + LENGTH(CAVE))),
        "REWORKD payload overflows end of code cave")
-ASSERT((SIZEOF(.reworkd_sram) == 96),
-       "REWORKD SRAM struct must be exact 96 bytes")
+ASSERT((SIZEOF(.reworkd_sram) == 116),
+       "REWORKD SRAM struct must be exact 116 bytes")
 ASSERT((SIZEOF(.data) == 0),
        "Unexpected initialized .data outside REWORKD_SRAM")
 ASSERT((SIZEOF(.bss) == 0),

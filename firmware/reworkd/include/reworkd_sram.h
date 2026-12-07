@@ -9,7 +9,7 @@ extern "C" {
 #endif
 
 #define REWORKD_SRAM_ADDR             0x20001BB4u
-#define REWORKD_SRAM_SIZE             96u
+#define REWORKD_SRAM_SIZE             116u
 #define REWORKD_SRAM_MAGIC            0x5257u /* 'RW' */
 
 #define REWORKD_NOTE_NONE             0xFFu
@@ -84,6 +84,17 @@ extern "C" {
 #define REWORKD_MK2_DBL_TAP_4MS       88u  /* ~352 ms */
 #define REWORKD_MK2_PEEK_HOLD_4MS     75u  /* ~300 ms */
 
+/* mk2_flags2 bit layout & live-apply timing */
+#define REWORKD_MK2_F2_LIVE_APPLY     0x01u
+#define REWORKD_MK2_F2_LIVE_DIRTY     0x02u
+#define REWORKD_MK2_F2_PEND_BAR_APPLY 0x04u
+#define REWORKD_MK2_F2_PEND_BAR_SAVE  0x08u
+#define REWORKD_MK2_F2_MEM_HELD       0x10u
+#define REWORKD_MK2_F2_MEM_COMBO      0x20u
+#define REWORKD_MK2_F2_FUNC_PASS      0x40u
+#define REWORKD_MK2_F2_FUNC_MENU_HELD 0x80u
+#define REWORKD_MK2_LIVE_DELAY_16MS   94u  /* ~1504 ms */
+
 #if defined(__GNUC__) || defined(__clang__)
 #define REWORKD_PACKED __attribute__((packed))
 #else
@@ -129,15 +140,24 @@ typedef struct REWORKD_PACKED reworkd_sram {
     uint8_t  mk2_held_pad;        /* +0x4E: 0..15 held pad inside Mk2 menu, or 0xFF none */
     uint8_t  mk2_hold_t4ms;       /* +0x4F: 4ms tick of pad press inside Mk2 menu */
     uint8_t  mk2_undo_snap[16];   /* +0x50..+0x5F: 16-byte pre-menu RAM snapshot for FUNC literal Undo */
+    uint8_t  mk2_flags2;          /* +0x60: b0 LIVE_APPLY, b1 LIVE_DIRTY, b2 PEND_BAR_APPLY, b3 PEND_BAR_SAVE, b4 MEM_HELD, b5 MEM_COMBO, b6 FUNC_PASS, b7 FUNC_MENU_HELD */
+    uint8_t  mk2_live_t16ms;      /* +0x61: 16ms tick of last draft edit (from 0x20000214 >> 5) */
+    uint8_t  mk2_prev_step;       /* +0x62: last synth[0x0C] seq step (0..15), init 0xFF */
+    uint8_t  mk2_pending_slot;    /* +0x63: memory slot (0..7) for pending bar-end save, init 0xFF */
+    uint8_t  mk2_draft[16];       /* +0x64..+0x73: staged Mk2 draft buffer ('M','2'..XOR) */
 } reworkd_sram_t;
 
-_Static_assert(sizeof(reworkd_sram_t) == 96u, "REWORKD SRAM exact 96 bytes");
+_Static_assert(sizeof(reworkd_sram_t) == 116u, "REWORKD SRAM exact 116 bytes");
 _Static_assert(sizeof(reworkd_sram_t) == sizeof(vb_reworkd_sram_t), "HAL SRAM size parity");
 
 extern reworkd_sram_t g_reworkd_sram;
 
 static inline reworkd_sram_t *reworkd_sram_ptr(void) {
-    return &g_reworkd_sram;
+    reworkd_sram_t *p = &g_reworkd_sram;
+#ifdef REWORKD_TARGET_TMPM330
+    __asm__("" : "+r"(p));
+#endif
+    return p;
 }
 
 static inline uint16_t reworkd_lfsr16_next(uint16_t state) {

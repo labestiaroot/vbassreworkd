@@ -38,8 +38,12 @@ typedef struct reworkd_sim_ctx {
     uint8_t               seq_rec_armed;
     uint8_t               sim_time_4ms;
     uint8_t               func_led_blink;
+    uint8_t               step_mode_led;
+    uint8_t               seq_step;
     uint8_t               active_mem_slot;
     uint16_t              step_leds_mask;
+    uint32_t              sim_ticks_4ms;
+    uint32_t              mem_load_count;
     uint32_t              stock_button_count;
     uint32_t              stock_touch_count;
     uint32_t              seq_play_start_count;

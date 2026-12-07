@@ -6,8 +6,8 @@
 #include "reworkd_host_sim.h"
 #include "volca_bass_hal/vb_hal.h"
 
-_Static_assert(sizeof(reworkd_sram_t) == 96u, "reworkd_sram_t must be exact 96 bytes");
-_Static_assert(sizeof(vb_reworkd_sram_t) == 96u, "vb_reworkd_sram_t must be exact 96 bytes");
+_Static_assert(sizeof(reworkd_sram_t) == 116u, "reworkd_sram_t must be exact 116 bytes");
+_Static_assert(sizeof(vb_reworkd_sram_t) == 116u, "vb_reworkd_sram_t must be exact 116 bytes");
 
 static int g_failures = 0;
 
@@ -30,13 +30,17 @@ static void test_sram_layout_and_init(void) {
     reworkd_sim_ctx_t ctx;
     reworkd_sram_t *s;
 
-    assert(sizeof(reworkd_sram_t) == 96u);
-    assert(sizeof(vb_reworkd_sram_t) == 96u);
+    assert(sizeof(reworkd_sram_t) == 116u);
+    assert(sizeof(vb_reworkd_sram_t) == 116u);
 
     reworkd_sim_init(&ctx, 0u);
     s = reworkd_sim_get_sram();
     assert(s != NULL);
     assert(s->magic == REWORKD_SRAM_MAGIC);
+    assert(s->mk2_flags2 == 0u);
+    assert(s->mk2_held_pad == REWORKD_MK2_PAD_NONE);
+    assert(s->mk2_prev_step == 0xFFu);
+    assert(s->mk2_pending_slot == 0xFFu);
     assert(s->voice_mode == (uint8_t)VB_VOICE_UNISON);
     assert(s->vco_notes[0] == REWORKD_NOTE_NONE);
     assert(s->vco_notes[1] == REWORKD_NOTE_NONE);
@@ -1084,9 +1088,10 @@ static void test_mk2_menu_and_per_memory_save(void) {
     assert((s->arp_div & REWORKD_ARP_DIV_MASK) == (uint8_t)VB_ARP_DIV_1_16);
     assert((ctx.step_leds_mask & (1u << 3u)) == 0u);
 
-    /* Short tap Pad 4 (< 75 ticks) -> 1/16t ("d16t") and LED 4 ON */
+    /* Short tap Pad 4 (< 75 ticks) -> staged 1/16t ("d16t") in mk2_draft[5], live arp_div untouched */
     mk2_tap_pad(&ctx, 3u, "d16t");
-    assert((s->arp_div & REWORKD_ARP_DIV_MASK) == (uint8_t)VB_ARP_DIV_1_16T);
+    assert((s->mk2_draft[5] & REWORKD_ARP_DIV_MASK) == (uint8_t)VB_ARP_DIV_1_16T);
+    assert((s->arp_div & REWORKD_ARP_DIV_MASK) == (uint8_t)VB_ARP_DIV_1_16);
     assert((ctx.step_leds_mask & (1u << 3u)) != 0u);
 
     /* Multi-touch protection: hold Pad 1, press+release Pad 2 while holding Pad 1 */
@@ -1095,7 +1100,8 @@ static void test_mk2_menu_and_per_memory_save(void) {
     assert(reworkd_sim_touch_ui(0x0001u) == 1u);
     assert(reworkd_sim_touch_ui(0x0000u) == 1u);
     assert(strcmp(ctx.last_7seg, "ArP1") == 0);
-    assert(((s->arp_cfg & REWORKD_ARP_CFG_MODE_MASK) >> REWORKD_ARP_CFG_MODE_SHIFT) == 0u);
+    assert(((s->mk2_draft[4] & REWORKD_ARP_CFG_MODE_MASK) >> REWORKD_ARP_CFG_MODE_SHIFT) == 0u);
+    assert((s->arp_cfg & REWORKD_ARP_CFG_ENABLE) == 0u);
 
     /* Exercise all 15 configurable pads + Pad 16 Reserved */
     mk2_tap_pad(&ctx, 0u, "ArPo"); /* Pad 1 back to Off */
@@ -1191,42 +1197,56 @@ static void test_mk2_menu_and_per_memory_save(void) {
     assert((ctx.step_leds_mask & 0x8000u) == 0u);
     assert(memcmp(&sram_snap.voice_mode, &s->voice_mode, 0x4Cu - 0x02u) == 0);
 
-    /* 3a. FUNC (Literal Undo + Exit) */
+    /* 3a. FUNC Clean Release (Literal Undo + Exit) */
     memcpy(bank_snap, ctx.ram_patterns[0], 256u);
     ctx.flash_commit_count = 0u;
     mk2_tap_pad(&ctx, 0u, "ArP1");
     mk2_tap_pad(&ctx, 7u, "PLy3");
+    assert(s->mk2_draft[2] == (uint8_t)VB_VOICE_POLY3);
+    assert(s->voice_mode == (uint8_t)VB_VOICE_UNISON); /* Staged only! */
     mk2_tap_pad(&ctx, 14u, "drF1");
     mk2_tap_pad(&ctx, 14u, "drF2");
     assert(reworkd_sim_button(7u, 1u) == 1u);
+    assert(reworkd_mk2_is_open() == 1u); /* Held until release/combo */
+    assert(reworkd_sim_button(7u, 0u) == 1u);
     assert(reworkd_mk2_is_open() == 0u);
     assert(strcmp(ctx.last_7seg, "Undo") == 0);
     assert(ctx.func_led_blink == 0u);
-    assert(reworkd_sim_button(7u, 0u) == 1u);
     assert((s->arp_cfg & REWORKD_ARP_CFG_ENABLE) == 0u);
     assert(s->voice_mode == (uint8_t)VB_VOICE_UNISON);
     assert(reworkd_ext_get_drift(s) == 0u);
     assert(memcmp(bank_snap, ctx.ram_patterns[0], 256u) == 0);
     assert(ctx.flash_commit_count == 0u);
 
-    /* 3b. PLAY (Keep Live in RAM + Exit, seq_playing untouched) */
+    /* 3b. PLAY (Bar-End Apply when playing + Exit, seq_playing untouched) */
     reworkd_sim_advance_4ms(&ctx, 100u);
     mk2_open_via_double_tap(&ctx, 15u);
     mk2_tap_pad(&ctx, 7u, "PLy3");
     mk2_tap_pad(&ctx, 13u, "dEn1");
+    assert(s->voice_mode == (uint8_t)VB_VOICE_UNISON);
     ctx.seq_playing = 1u;
+    ctx.seq_step = 5u;
     assert(reworkd_sim_button(2u, 1u) == 1u);
     assert(reworkd_sim_button(2u, 0u) == 0u);
     assert(reworkd_mk2_is_open() == 0u);
     assert(strcmp(ctx.last_7seg, "LIVE") == 0);
     assert(ctx.func_led_blink == 0u);
     assert(ctx.seq_playing == 1u);
+    assert((s->mk2_flags2 & REWORKD_MK2_F2_PEND_BAR_APPLY) != 0u);
+    assert(s->voice_mode == (uint8_t)VB_VOICE_UNISON); /* Deferred until bar wrap */
+    ctx.seq_step = 15u;
+    reworkd_sim_clock_tick();
+    assert((s->mk2_flags2 & REWORKD_MK2_F2_PEND_BAR_APPLY) != 0u);
+    assert(s->voice_mode == (uint8_t)VB_VOICE_UNISON);
+    ctx.seq_step = 0u; /* cur_step < mk2_prev_step -> bar wrap! */
+    reworkd_sim_clock_tick();
+    assert((s->mk2_flags2 & REWORKD_MK2_F2_PEND_BAR_APPLY) == 0u);
     assert(s->voice_mode == (uint8_t)VB_VOICE_POLY3);
     assert((s->lfo_cfg & REWORKD_LFO_DUAL_ENV_BIT) != 0u);
     assert(memcmp(bank_snap, ctx.ram_patterns[0], 256u) == 0);
     assert(ctx.flash_commit_count == 0u);
 
-    /* 3c. MEMORY (Reload from Saved Memory + STAY inside menu) */
+    /* 3c. MEMORY Clean Release (Reload Draft from Saved Memory + STAY inside menu) */
     reworkd_sim_advance_4ms(&ctx, 100u);
     mk2_open_via_double_tap(&ctx, 15u);
     mk2_tap_pad(&ctx, 0u, "ArP1");
@@ -1236,17 +1256,19 @@ static void test_mk2_menu_and_per_memory_save(void) {
     assert(reworkd_sim_button(0u, 0u) == 1u);
     assert(reworkd_mk2_is_open() == 1u);
     assert(strcmp(ctx.last_7seg, "rLd ") == 0);
-    assert(s->voice_mode == (uint8_t)VB_VOICE_UNISON);
-    assert((s->arp_cfg & REWORKD_ARP_CFG_ENABLE) == 0u);
-    assert(reworkd_ext_get_drift(s) == 0u);
+    assert(s->mk2_draft[2] == (uint8_t)VB_VOICE_UNISON);
+    assert((s->mk2_draft[4] & REWORKD_ARP_CFG_ENABLE) == 0u);
+    assert(s->mk2_draft[11] == 0u);
     assert(ctx.step_leds_mask == 0u);
 
-    /* 3d. REC (Save to Active Memory + Exit + Deferred Flash Guard) */
+    /* 3d. REC (Bar-End Apply + Save to Active Memory + Exit + Deferred Flash Guard) */
     for (i = 0u; i < 12u; ++i) {
         ctx.active_pattern[0xF0u + i] = (uint8_t)(0xA0u + i);
+        ctx.ram_patterns[0][0xF0u + i] = (uint8_t)(0xC0u + i);
     }
     ctx.active_mem_slot = 0u;
     ctx.seq_playing = 1u;
+    ctx.seq_step = 5u;
     ctx.flash_commit_count = 0u;
     mk2_tap_pad(&ctx, 0u, "ArP1");
     mk2_tap_pad(&ctx, 7u, "PLy3");
@@ -1261,12 +1283,25 @@ static void test_mk2_menu_and_per_memory_save(void) {
     assert(reworkd_mk2_is_open() == 0u);
     assert(strcmp(ctx.last_7seg, "S M1") == 0);
     assert(ctx.func_led_blink == 0u);
+    assert((s->mk2_flags2 & (REWORKD_MK2_F2_PEND_BAR_APPLY | REWORKD_MK2_F2_PEND_BAR_SAVE)) ==
+           (REWORKD_MK2_F2_PEND_BAR_APPLY | REWORKD_MK2_F2_PEND_BAR_SAVE));
+    assert(ctx.active_pattern[0xE0u] != 0x4Du); /* Not written before bar wrap */
+    assert((s->glob_pending & REWORKD_PEND_FLASH_SAVE) == 0u);
+
+    ctx.seq_step = 15u;
+    reworkd_sim_clock_tick();
+    assert((s->mk2_flags2 & REWORKD_MK2_F2_PEND_BAR_SAVE) != 0u);
+    assert(ctx.active_pattern[0xE0u] != 0x4Du);
+
+    ctx.seq_step = 0u; /* Bar wrap applies & writes 0xE0..0xEF */
+    reworkd_sim_clock_tick();
+    assert((s->mk2_flags2 & (REWORKD_MK2_F2_PEND_BAR_APPLY | REWORKD_MK2_F2_PEND_BAR_SAVE)) == 0u);
     assert(ctx.active_pattern[0xE0u] == 0x4Du && ctx.active_pattern[0xE1u] == 0x32u);
     assert(mk2_xor15(&ctx.active_pattern[0xE0u]) == ctx.active_pattern[0xEFu]);
     assert(memcmp(&ctx.ram_patterns[0][0xE0u], &ctx.active_pattern[0xE0u], 16u) == 0);
     for (i = 0u; i < 12u; ++i) {
         assert(ctx.active_pattern[0xF0u + i] == (uint8_t)(0xA0u + i));
-        assert(ctx.ram_patterns[0][0xF0u + i] == (uint8_t)(0xA0u + i));
+        assert(ctx.ram_patterns[0][0xF0u + i] == (uint8_t)(0xC0u + i));
     }
     assert((s->glob_pending & REWORKD_PEND_FLASH_SAVE) != 0u);
     assert(ctx.flash_commit_count == 0u);
@@ -1284,6 +1319,7 @@ static void test_mk2_menu_and_per_memory_save(void) {
     assert(reworkd_sim_button(3u, 1u) == 1u);
     assert(reworkd_sim_button(3u, 0u) == 0u);
     assert(strcmp(ctx.last_7seg, "S M3") == 0);
+    reworkd_sim_main_poll();
     assert((s->glob_pending & REWORKD_PEND_FLASH_SAVE) == 0u);
     assert(ctx.flash_commit_count == 2u);
 
@@ -1348,6 +1384,194 @@ static void test_mk2_menu_and_per_memory_save(void) {
     }
 }
 
+static void mk2_seed_slot_patch(uint8_t slot_buf[256], uint8_t voice_mode, uint8_t chord_type, uint8_t arp_en) {
+    uint8_t *e0 = &slot_buf[0xE0u];
+    uint8_t i;
+    for (i = 0u; i < 16u; ++i) {
+        e0[i] = 0u;
+    }
+    e0[0]  = 0x4Du; /* 'M' */
+    e0[1]  = 0x32u; /* '2' */
+    e0[2]  = voice_mode;
+    e0[3]  = (uint8_t)((chord_type & 0x07u) << REWORKD_VC_CHORD_SHIFT);
+    e0[4]  = (arp_en != 0u) ? REWORKD_ARP_CFG_ENABLE : 0u;
+    e0[5]  = (uint8_t)VB_ARP_DIV_1_16;
+    e0[6]  = 50u;
+    e0[12] = 0x5Cu;
+    e0[14] = 0x15;
+    e0[15] = mk2_xor15(e0);
+}
+
+static void test_mk2_menu_pro_live_flows(void) {
+    reworkd_sim_ctx_t ctx;
+    reworkd_sram_t *s;
+    uint8_t pat_notes_snap[0xE0u];
+    uint8_t pat_tail_snap[16];
+    uint32_t prev_btn_cnt;
+    uint32_t prev_touch_cnt;
+    uint32_t prev_mem_loads;
+    uint16_t i;
+
+    /* 1. STEP MODE (btn 1) Live Apply + 1.5s Timer (94 x 16ms) + Dual FUNC */
+    reworkd_sim_init(&ctx, 0u);
+    s = reworkd_sim_get_sram();
+    ctx.ui_mode = 0x00u;
+    ctx.seq_playing = 1u;
+    ctx.seq_step = 5u;
+
+    mk2_open_via_double_tap(&ctx, 15u);
+    assert(ctx.func_led_blink == 1u);
+    assert(ctx.step_mode_led == 0u);
+    assert((s->mk2_flags2 & REWORKD_MK2_F2_LIVE_APPLY) == 0u);
+
+    /* Toggle STEP MODE ON -> "LIon", LED 0x21 ON, stays open */
+    assert(reworkd_sim_button(1u, 1u) == 1u);
+    assert(reworkd_sim_button(1u, 0u) == 1u);
+    assert(reworkd_mk2_is_open() == 1u);
+    assert((s->mk2_flags2 & REWORKD_MK2_F2_LIVE_APPLY) != 0u);
+    assert(ctx.step_mode_led == 1u);
+    assert(strcmp(ctx.last_7seg, "LIon") == 0);
+
+    /* Toggle STEP MODE OFF -> "LIoF", LED 0x21 OFF, stays open */
+    assert(reworkd_sim_button(1u, 1u) == 1u);
+    assert(reworkd_sim_button(1u, 0u) == 1u);
+    assert(reworkd_mk2_is_open() == 1u);
+    assert((s->mk2_flags2 & REWORKD_MK2_F2_LIVE_APPLY) == 0u);
+    assert(ctx.step_mode_led == 0u);
+    assert(strcmp(ctx.last_7seg, "LIoF") == 0);
+
+    /* Re-enable STEP MODE ON */
+    assert(reworkd_sim_button(1u, 1u) == 1u);
+    assert(reworkd_sim_button(1u, 0u) == 1u);
+    assert(ctx.step_mode_led == 1u);
+    assert(strcmp(ctx.last_7seg, "LIon") == 0);
+
+    /* Edit Pad 8 -> marks LIVE_DIRTY, does NOT apply before 94 x 16ms ticks */
+    mk2_tap_pad(&ctx, 7u, "PLy3");
+    assert((s->mk2_flags2 & REWORKD_MK2_F2_LIVE_DIRTY) != 0u);
+    assert(s->voice_mode == (uint8_t)VB_VOICE_UNISON);
+
+    /* Advance 93 x 16ms (372 x 4ms = 1488ms < 1504ms): still LIVE_DIRTY */
+    reworkd_sim_advance_4ms(&ctx, 200u);
+    reworkd_sim_advance_4ms(&ctx, 172u);
+    reworkd_sim_main_poll();
+    assert((s->mk2_flags2 & REWORKD_MK2_F2_LIVE_DIRTY) != 0u);
+    assert((s->mk2_flags2 & REWORKD_MK2_F2_PEND_BAR_APPLY) == 0u);
+    assert(s->voice_mode == (uint8_t)VB_VOICE_UNISON);
+
+    /* Advance +1 x 16ms (4 x 4ms -> 94 x 16ms): schedules PEND_BAR_APPLY */
+    reworkd_sim_advance_4ms(&ctx, 4u);
+    reworkd_sim_main_poll();
+    assert((s->mk2_flags2 & REWORKD_MK2_F2_LIVE_DIRTY) == 0u);
+    assert((s->mk2_flags2 & REWORKD_MK2_F2_PEND_BAR_APPLY) != 0u);
+    assert(s->voice_mode == (uint8_t)VB_VOICE_UNISON);
+
+    /* Bar wrap (step 5 -> 15 -> 0) commits live apply while menu stays open */
+    ctx.seq_step = 15u;
+    reworkd_sim_clock_tick();
+    assert(s->voice_mode == (uint8_t)VB_VOICE_UNISON);
+    ctx.seq_step = 0u;
+    reworkd_sim_clock_tick();
+    assert(reworkd_mk2_is_open() == 1u);
+    assert(s->voice_mode == (uint8_t)VB_VOICE_POLY3);
+
+    /* With seq_playing == 0, Live Apply commits immediately at 94 x 16ms */
+    ctx.seq_playing = 0u;
+    mk2_tap_pad(&ctx, 7u, "oct ");
+    assert(s->voice_mode == (uint8_t)VB_VOICE_POLY3);
+    reworkd_sim_advance_4ms(&ctx, 188u);
+    reworkd_sim_advance_4ms(&ctx, 188u);
+    reworkd_sim_main_poll();
+    assert(s->voice_mode == (uint8_t)VB_VOICE_OCTAVE);
+    assert(reworkd_mk2_is_open() == 1u);
+
+    /* 2. Dual FUNC: HOLD FUNC + Pad 11 passthrough stays in menu */
+    prev_btn_cnt = ctx.stock_button_count;
+    prev_touch_cnt = ctx.stock_touch_count;
+    assert(reworkd_sim_button(7u, 1u) == 1u);
+    assert(reworkd_sim_touch_ui(0x0400u) == 1u); /* Pad 11 */
+    assert(reworkd_sim_touch_ui(0x0000u) == 1u);
+    assert(ctx.stock_button_count == prev_btn_cnt + 1u);
+    assert(ctx.stock_touch_count == prev_touch_cnt + 2u);
+    assert(s->mk2_draft[2] == (uint8_t)VB_VOICE_OCTAVE);
+    assert(reworkd_sim_button(7u, 0u) == 1u);
+    assert(ctx.stock_button_count == prev_btn_cnt + 2u);
+    assert(ctx.func_led_blink == 1u);
+    assert(ctx.step_mode_led == 1u);
+    assert(ctx.step_leds_mask == reworkd_mk2_led_mask());
+    assert(reworkd_mk2_is_open() == 1u);
+
+    /* Clean release of FUNC -> Literal Undo EVEN AFTER Live Apply! */
+    assert(reworkd_sim_button(7u, 1u) == 1u);
+    assert(reworkd_sim_button(7u, 0u) == 1u);
+    assert(reworkd_mk2_is_open() == 0u);
+    assert(strcmp(ctx.last_7seg, "Undo") == 0);
+    assert(s->voice_mode == (uint8_t)VB_VOICE_UNISON); /* Reverted to pre-menu snap */
+    assert((s->mk2_flags2 & REWORKD_MK2_F2_LIVE_APPLY) != 0u);
+
+    /* 3. 3-Way MEMORY (all stay open in menu) */
+    reworkd_sim_init(&ctx, 0u);
+    s = reworkd_sim_get_sram();
+    ctx.ui_mode = 0x00u;
+    ctx.active_mem_slot = 0u;
+    mk2_seed_slot_patch(ctx.ram_patterns[0], (uint8_t)VB_VOICE_UNISON, 0u, 0u);
+    mk2_seed_slot_patch(ctx.ram_patterns[3], (uint8_t)VB_VOICE_POLY3, 2u, 1u);
+    mk2_seed_slot_patch(ctx.ram_patterns[4], (uint8_t)VB_VOICE_CHORD, 4u, 0u);
+    for (i = 0u; i < 0xE0u; ++i) {
+        ctx.active_pattern[i] = (uint8_t)(0x30u + (i & 0x0Fu));
+        ctx.ram_patterns[4][i] = (uint8_t)(0x70u + (i & 0x0Fu));
+    }
+    for (i = 0u; i < 16u; ++i) {
+        ctx.active_pattern[0xF0u + i] = (uint8_t)(0xB0u + i);
+    }
+    memcpy(pat_notes_snap, ctx.active_pattern, 0xE0u);
+    memcpy(pat_tail_snap, &ctx.active_pattern[0xF0u], 16u);
+
+    mk2_open_via_double_tap(&ctx, 15u);
+
+    /* Way 1: Clean release of MEMORY -> reload draft from active slot ("rLd "), stays open */
+    mk2_tap_pad(&ctx, 7u, "PLy3");
+    assert(s->mk2_draft[2] == (uint8_t)VB_VOICE_POLY3);
+    assert(reworkd_sim_button(0u, 1u) == 1u);
+    assert(reworkd_sim_button(0u, 0u) == 1u);
+    assert(reworkd_mk2_is_open() == 1u);
+    assert(strcmp(ctx.last_7seg, "rLd ") == 0);
+    assert(s->mk2_draft[2] == (uint8_t)VB_VOICE_UNISON);
+
+    /* Way 2: HOLD MEMORY + Pad 4 -> full load slot 3 ("M 4 "), syncs mk2_draft, stays open */
+    prev_mem_loads = ctx.mem_load_count;
+    assert(reworkd_sim_button(0u, 1u) == 1u);
+    assert(reworkd_sim_touch_ui(0x0008u) == 1u); /* Pad 4 -> slot 3 */
+    assert(reworkd_sim_touch_ui(0x0000u) == 1u);
+    assert(reworkd_sim_button(0u, 0u) == 1u);
+    assert(ctx.mem_load_count == prev_mem_loads + 1u);
+    assert(ctx.active_mem_slot == 3u);
+    assert(s->voice_mode == (uint8_t)VB_VOICE_POLY3);
+    assert(s->mk2_draft[2] == (uint8_t)VB_VOICE_POLY3);
+    assert((s->mk2_draft[4] & REWORKD_ARP_CFG_ENABLE) != 0u);
+    assert(strcmp(ctx.last_7seg, "M 4 ") == 0);
+    assert(reworkd_mk2_is_open() == 1u);
+
+    /* Restore distinct active_pattern notes before testing settings-only import */
+    memcpy(ctx.active_pattern, pat_notes_snap, 0xE0u);
+    memcpy(&ctx.active_pattern[0xF0u], pat_tail_snap, 16u);
+
+    /* Way 3: HOLD MEMORY + Pad 13 (k=12 -> imp_slot=4) -> import ONLY 0xE0..0xEF ("I M5"), notes intact, stays open */
+    prev_mem_loads = ctx.mem_load_count;
+    assert(reworkd_sim_button(0u, 1u) == 1u);
+    assert(reworkd_sim_touch_ui(0x1000u) == 1u); /* Pad 13 -> imp_slot 4 */
+    assert(reworkd_sim_touch_ui(0x0000u) == 1u);
+    assert(reworkd_sim_button(0u, 0u) == 1u);
+    assert(ctx.mem_load_count == prev_mem_loads);
+    assert(ctx.active_mem_slot == 3u);
+    assert(strcmp(ctx.last_7seg, "I M5") == 0);
+    assert(s->mk2_draft[2] == (uint8_t)VB_VOICE_CHORD);
+    assert(((s->mk2_draft[3] & REWORKD_VC_CHORD_MASK) >> REWORKD_VC_CHORD_SHIFT) == 4u);
+    assert(memcmp(ctx.active_pattern, pat_notes_snap, 0xE0u) == 0);
+    assert(memcmp(&ctx.active_pattern[0xF0u], pat_tail_snap, 16u) == 0);
+    assert(reworkd_mk2_is_open() == 1u);
+}
+
 int main(void) {
     test_sram_layout_and_init();
     test_stress_zero_stuck_notes_and_voice_modes();
@@ -1357,10 +1581,11 @@ int main(void) {
     test_midi_clamp7_and_sysex_qa_guard();
     test_latch_on_play_arp_rec_16_and_bughunt_guards();
     test_mk2_menu_and_per_memory_save();
+    test_mk2_menu_pro_live_flows();
     if (g_failures != 0) {
         fprintf(stderr, "REWORKD firmware C11 host emulation suite FAILED (%d failures)\n", g_failures);
         return 1;
     }
-    printf("REWORKD firmware C11 host emulation suite PASSED (8/8 suites)\n");
+    printf("REWORKD firmware C11 host emulation suite PASSED (9/9 suites)\n");
     return 0;
 }

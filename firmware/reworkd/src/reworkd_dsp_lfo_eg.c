@@ -68,12 +68,12 @@ REWORKD_DSP_SEC void reworkd_lfo2_ppqn_tick(void) {
     uint16_t next_ph = (uint16_t)s->lfo_phase_hi + (uint16_t)inc;
 
     if (next_ph >= 256u) {
-        s->lfsr16 = reworkd_lfsr16_next(s->lfsr16);
+        (void)reworkd_sram_next_lfsr(s);
     }
     s->lfo_phase_hi = (uint8_t)(next_ph & 0xFFu);
 }
 
-REWORKD_DSP_SEC void reworkd_dsp_on_note_on(uint8_t note, uint8_t vel) {
+REWORKD_DSP_SEC REWORKD_USED void reworkd_dsp_on_note_on(uint8_t note, uint8_t vel) {
     reworkd_sram_t *s = reworkd_sram_ptr();
     uint8_t q_thresh;
     uint8_t thresh;
@@ -149,7 +149,7 @@ REWORKD_DSP_SEC uint32_t reworkd_dsp_isr_fast(uint32_t raw_filter_pwm) {
     return (uint32_t)total;
 }
 
-REWORKD_DSP_SEC void reworkd_step_tx_hook(uint8_t note, uint8_t step_idx) {
+REWORKD_DSP_SEC REWORKD_USED void reworkd_step_tx_hook(uint8_t note, uint8_t step_idx) {
     uint8_t base_ch = reworkd_plat_get_base_channel();
     uint8_t vel = reworkd_plat_read_step_vel((uint8_t)(step_idx & 0x0Fu));
     reworkd_sram_t *s = reworkd_sram_ptr();

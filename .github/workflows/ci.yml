@@ -23,7 +23,7 @@ jobs:
         with:
           version: '0.17.1'
 
-      - name: Run Host C11 Tests & ARM Cortex-M3 SRAM ABI Check (96 B)
+      - name: Run Host C11 Tests & ARM Cortex-M3 SRAM ABI Check (116 B)
         run: npm test
 
       - name: CLI & Python Syntax Check

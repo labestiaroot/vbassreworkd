@@ -45,11 +45,20 @@ extern "C" {
 /* Platform Bridge (TMPM330 Stock Calls vs Host Deterministic Sim)           */
 /* ------------------------------------------------------------------------- */
 
+#if defined(__GNUC__) || defined(__clang__)
+#define REWORKD_USED          __attribute__((used))
+#define REWORKD_NOINLINE      __attribute__((noinline))
+#define REWORKD_NOINLINE_USED __attribute__((noinline, used))
+#else
+#define REWORKD_USED
+#define REWORKD_NOINLINE
+#define REWORKD_NOINLINE_USED
+#endif
+
 void     reworkd_plat_midi_tx_byte(uint8_t byte);
 void     reworkd_plat_midi_tx_note_on(uint8_t ch, uint8_t note, uint8_t vel);
 void     reworkd_plat_midi_tx_note_off(uint8_t ch, uint8_t note);
 uint8_t  reworkd_plat_get_base_channel(void);
-uint8_t  reworkd_plat_get_touch_octave(void);
 uint16_t reworkd_plat_glob_read_flags(void);
 void     reworkd_plat_glob_write_flags(uint16_t flags);
 void     reworkd_plat_flash_commit_all(void);
@@ -64,23 +73,58 @@ void     reworkd_plat_load_pattern(uint8_t program_idx_0_15);
 void     reworkd_plat_set_active_step_mask(uint16_t group_clear_mask, uint16_t group_set_bits);
 void     reworkd_plat_write_step_vel(uint8_t step_idx, uint8_t vel);
 uint8_t  reworkd_plat_read_step_vel(uint8_t step_idx);
-void     reworkd_plat_set_dsp_cutoff_raw(uint32_t pwm_word);
-void     reworkd_plat_set_dsp_vca_mod(int32_t amp_offset);
-uint8_t  reworkd_plat_is_playing(void);
-uint8_t  reworkd_plat_is_rec_armed(void);
 void     reworkd_plat_seq_transport(uint8_t cmd);
-uint8_t  reworkd_plat_now_4ms(void);
 void     reworkd_plat_set_func_led_blink(uint8_t enable);
+void     reworkd_plat_set_step_mode_led(uint8_t on);
 void     reworkd_plat_set_step_leds(uint16_t mask16);
 void     reworkd_plat_restore_panel_leds(void);
-uint8_t  reworkd_plat_get_active_mem_slot(void);
-uint8_t *reworkd_plat_get_active_pat_ptr(void);
-uint8_t *reworkd_plat_get_ram_bank_slot_ptr(uint8_t slot_0_7);
-void     reworkd_plat_copy_256b(void *dst, const void *src);
+void     reworkd_plat_load_memory_slot(uint8_t slot_0_7);
 
 #ifdef REWORKD_TARGET_TMPM330
+#define REWORKD_STOCK_FN(addr, type) ((type)((addr) | 1u))
+static inline uint8_t reworkd_plat_get_touch_octave(void) {
+    return *(volatile const uint8_t *)(REWORKD_RAM_SYNTH_STATE_ADDR + 0x85u);
+}
+static inline void reworkd_plat_set_dsp_cutoff_raw(uint32_t pwm_word) {
+    *(volatile uint32_t *)(REWORKD_RAM_DSP_STATE_ADDR + 0x70u) = pwm_word;
+}
+static inline void reworkd_plat_set_dsp_vca_mod(int32_t amp_offset) {
+    if (amp_offset != 0) {
+        volatile int32_t *vca_mod = (volatile int32_t *)(REWORKD_RAM_DSP_STATE_ADDR + 0x58u);
+        *vca_mod = (*vca_mod) + amp_offset;
+    }
+}
+static inline uint8_t reworkd_plat_is_playing(void) {
+    return (*(volatile const uint8_t *)(REWORKD_RAM_SYNTH_STATE_ADDR + 0x64u) != 0u) ? 1u : 0u;
+}
+static inline uint8_t reworkd_plat_is_rec_armed(void) {
+    return (*(volatile const uint8_t *)(REWORKD_RAM_SYNTH_STATE_ADDR + 0x60u) != 0u) ? 1u : 0u;
+}
+static inline uint8_t reworkd_plat_now_4ms(void) {
+    return (uint8_t)((*(volatile const uint32_t *)(0x20000208u + 0x0Cu)) >> 3u);
+}
+static inline uint8_t reworkd_plat_now_16ms(void) {
+    return (uint8_t)((*(volatile const uint32_t *)0x20000214u) >> 5u);
+}
+static inline uint8_t reworkd_plat_get_seq_step(void) {
+    return (uint8_t)((*(volatile const uint8_t *)(REWORKD_RAM_SYNTH_STATE_ADDR + 0x0Cu)) & 0x0Fu);
+}
+static inline uint8_t reworkd_plat_get_active_mem_slot(void) {
+    uint8_t slot = *(volatile const uint8_t *)(REWORKD_RAM_SYNTH_STATE_ADDR + 0x5Bu);
+    return (slot < 8u) ? slot : 0u;
+}
+static inline uint8_t *reworkd_plat_get_active_pat_ptr(void) {
+    return (uint8_t *)REWORKD_RAM_ACTIVE_PAT_ADDR;
+}
+static inline uint8_t *reworkd_plat_get_ram_bank_slot_ptr(uint8_t slot_0_7) {
+    return (uint8_t *)(REWORKD_RAM_PATTERN_BANK_ADDR +
+                       ((uint32_t)(slot_0_7 & 0x07u) * REWORKD_PATTERN_SIZE_BYTES));
+}
 static inline void reworkd_plat_copy_raw(void *dst, const void *src, uint32_t len) {
-    ((void (*)(void *, const void *, uint32_t))(0x0000A068u | 1u))(dst, src, len);
+    REWORKD_STOCK_FN(0x0000A068u, void (*)(void *, const void *, uint32_t))(dst, src, len);
+}
+static inline void reworkd_plat_copy_256b(void *dst, const void *src) {
+    reworkd_plat_copy_raw(dst, src, REWORKD_PATTERN_SIZE_BYTES);
 }
 static inline uint8_t reworkd_plat_get_ui_mode(void) {
     return *(volatile const uint8_t *)(REWORKD_RAM_TOUCH_STATE_ADDR + 0x0Fu);
@@ -92,15 +136,27 @@ static inline void reworkd_plat_set_touch_shadow(uint16_t mask) {
     *(volatile uint16_t *)(REWORKD_RAM_TOUCH_STATE_ADDR + 0x14u) = mask;
 }
 static inline void reworkd_plat_stock_touch_led(uint16_t mask) {
-    ((void (*)(uint32_t))(0x000053F8u | 1u))((uint32_t)mask);
+    REWORKD_STOCK_FN(0x000053F8u, void (*)(uint32_t))((uint32_t)mask);
 }
 static inline void reworkd_plat_stock_touch(uint16_t touch_mask, uint8_t extra) {
-    ((void (*)(uint16_t, uint8_t))(0x00007D58u | 1u))(touch_mask, extra);
+    REWORKD_STOCK_FN(0x00007D58u, void (*)(uint16_t, uint8_t))(touch_mask, extra);
 }
 static inline void reworkd_plat_stock_button(uint32_t btn_idx, uint32_t pressed) {
-    ((void (*)(uint32_t, uint32_t))(0x00007AC8u | 1u))(btn_idx, pressed);
+    REWORKD_STOCK_FN(0x00007AC8u, void (*)(uint32_t, uint32_t))(btn_idx, pressed);
 }
 #else
+uint8_t  reworkd_plat_get_touch_octave(void);
+void     reworkd_plat_set_dsp_cutoff_raw(uint32_t pwm_word);
+void     reworkd_plat_set_dsp_vca_mod(int32_t amp_offset);
+uint8_t  reworkd_plat_is_playing(void);
+uint8_t  reworkd_plat_is_rec_armed(void);
+uint8_t  reworkd_plat_now_4ms(void);
+uint8_t  reworkd_plat_now_16ms(void);
+uint8_t  reworkd_plat_get_seq_step(void);
+uint8_t  reworkd_plat_get_active_mem_slot(void);
+uint8_t *reworkd_plat_get_active_pat_ptr(void);
+uint8_t *reworkd_plat_get_ram_bank_slot_ptr(uint8_t slot_0_7);
+void     reworkd_plat_copy_256b(void *dst, const void *src);
 void     reworkd_plat_copy_raw(void *dst, const void *src, uint32_t len);
 uint8_t  reworkd_plat_get_ui_mode(void);
 uint16_t reworkd_plat_get_touch_shadow(void);
@@ -115,10 +171,13 @@ void     reworkd_plat_stock_button(uint32_t btn_idx, uint32_t pressed);
 /* ------------------------------------------------------------------------- */
 
 /* reworkd_init_glob.c */
+extern const char reworkd_ui_strs4[];
 void        reworkd_sram_zero_init(void);
 void        reworkd_init_lazy(void);
 void        reworkd_glob_apply_bits(uint16_t glob_flags);
+#ifndef REWORKD_TARGET_TMPM330
 const char *reworkd_glob_format_label(uint8_t step_0_15, uint8_t bit_val);
+#endif
 void        reworkd_glob_ext_ui_entry(uint8_t step_0_15, uint8_t bit_val);
 void        reworkd_glob_commit_entry(uint16_t new_flags);
 void        reworkd_request_flash_save(void);
@@ -156,6 +215,10 @@ uint8_t     reworkd_voice_note_on(uint8_t rx_ch, uint8_t note, uint8_t vel);
 uint8_t     reworkd_voice_note_off(uint8_t rx_ch, uint8_t note);
 uint8_t     reworkd_vco_assign_hook(uint32_t vco_idx, uint32_t note_q8, uint32_t mode_flags);
 uint8_t     reworkd_touch_arp_ingest(uint16_t touch_mask, uint16_t prev_mask, uint8_t ui_mode);
+void        reworkd_voice_flush_all(void);
+void        reworkd_arp_set_enable(uint8_t enable);
+void        reworkd_arp_clear_rec_state(void);
+uint16_t    reworkd_sram_next_lfsr(reworkd_sram_t *s);
 
 /* reworkd_dsp_lfo_eg.c */
 void        reworkd_dsp_on_note_on(uint8_t note, uint8_t vel);
@@ -174,9 +237,12 @@ void        reworkd_c_mem_save_hook(void *dst, const void *src, uint32_t len);
 void        reworkd_c_mem_load_hook(void *dst, const void *src, uint32_t len);
 
 uint16_t    reworkd_mk2_led_mask(void);
+#ifndef REWORKD_TARGET_TMPM330
 const char *reworkd_mk2_format_pad_val(uint8_t pad_0_15);
+#endif
 uint8_t     reworkd_mk2_is_open(void);
 void        reworkd_mk2_menu_tick(void);
+void        reworkd_mk2_on_clock_tick(void);
 uint8_t     reworkd_mk2_handle_button(uint32_t btn_idx, uint32_t pressed,
                                       uint8_t ui_mode, uint16_t touch_mask);
 uint8_t     reworkd_mk2_handle_touch(uint16_t touch_mask, uint16_t prev_mask);
