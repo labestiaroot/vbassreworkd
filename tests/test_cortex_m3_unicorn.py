@@ -4,8 +4,8 @@ ARM Cortex-M3 (Toshiba TMPM330) Binary Emulator Test Suite using Unicorn Engine.
 
 Loads the compiled and patched firmware binary `build/volca_bass_reworkd.bin`
 (65,536 B) into an emulated Cortex-M3 (`UC_ARCH_ARM`, `UC_MODE_THUMB | UC_MODE_MCLASS`)
-and executes real Thumb-2 machine instructions byte-for-byte across 9 scenarios
-(T-EMU-01..T-EMU-09) to verify hooks, 18 trampolines, registers, stack headroom,
+and executes real Thumb-2 machine instructions byte-for-byte across 10 scenarios
+(T-EMU-01..T-EMU-10) to verify hooks, 18 trampolines, registers, stack headroom,
 SRAM/Flash protection, Live Mk2 Menu, per-memory 0xE0..0xEF, and O(1) DSP ISR latency.
 """
 
@@ -1767,7 +1767,8 @@ def test_emu_09_mk2_menu_and_per_memory_save(emu: Tmpm330Emulator) -> Dict[str, 
     assert sram_undo["voice_mode"] == 2, f"Clean FUNC release did not undo Live Apply: {sram_undo['voice_mode']}"
     assert [e["str4"] for e in emu.events_named("FUN_00001054")] == ["Undo"]
 
-    # 7. Flow 5: 3-Way MEMORY (clean reload "rLd ", HOLD+Pad1..8 "M 4 ", HOLD+Pad9..16 "I M5") - all stay open
+    # 7. Flow 5: MEMORY. Clean tap "rLd " restores the LIVE snapshot taken at menu open (never ram_bank),
+    #    HOLD+Pad1..8 is DISABLED ("----", nothing mutates), HOLD+Pad9..16 imports "I M5" - all stay open
     seed_slot_m2(3, voice_mode=4, chord_type=2, arp_en=1)  # M4 -> Chord
     seed_slot_m2(4, voice_mode=5, chord_type=4, arp_en=0)  # M5 -> VCO_CYCLE
     pat_notes_m5 = bytes([(0x55 + i) & 0xFF for i in range(0xE0)])
@@ -1776,28 +1777,42 @@ def test_emu_09_mk2_menu_and_per_memory_save(emu: Tmpm330Emulator) -> Dict[str, 
     emu.uc.mem_write(RAM_ACTIVE_PAT, pat_notes_active)
     emu.write_u8(RAM_SYNTH_STATE + 0x64, 0)  # stopped
 
+    # The live engine (Multi3Ch = 6) must differ from the ACTIVE bank slot (slot 1 holds Octave = 2 after
+    # the REC flow): otherwise rLd from ram_bank vs. from the live snapshot would be indistinguishable.
+    emu.call_fn(0x00003AE8, (0, 14, 127))
+    assert emu.read_reworkd_sram()["voice_mode"] == 6
+    assert emu.read_u8(slot1_addr + 0xE2) == 2, "active bank slot must hold a different voice_mode"
+    slot1_bank_before = bytes(emu.uc.mem_read(slot1_addr, 256))
+
     double_tap_func_open()
-    # Way 1: tap Pad 8 -> "5th " (3), then clean MEMORY release -> "rLd " back to 2, stays open
+    # Way 1: tap Pad 8 -> wraps 6 -> 0 ("UnIS"), then clean MEMORY release -> "rLd " back to live 6, stays open
     emu.run_range(0x00001A51, 0x00001A54, regs={UC_ARM_REG_R0: 0x0080, UC_ARM_REG_R1: 0})
     emu.run_range(0x00001A51, 0x00001A54, regs={UC_ARM_REG_R0: 0x0000, UC_ARM_REG_R1: 0})
-    assert emu.read_reworkd_sram()["mk2_draft"][2] == 3
+    assert emu.read_reworkd_sram()["mk2_draft"][2] == 0
     emu.clear_trace()
     emu.run_range(0x00001AA9, 0x00001AAC, regs={UC_ARM_REG_R0: 0, UC_ARM_REG_R1: 1})
     emu.run_range(0x00001AA9, 0x00001AAC, regs={UC_ARM_REG_R0: 0, UC_ARM_REG_R1: 0})
     assert [e["str4"] for e in emu.events_named("FUN_00001054")] == ["rLd "]
-    assert emu.read_reworkd_sram()["mk2_draft"][2] == 2
-    assert (emu.read_reworkd_sram()["mk2_flags"] & 0x01) != 0
+    sram_rld = emu.read_reworkd_sram()
+    assert sram_rld["mk2_draft"][2] == 6, "rLd must restore the live snapshot (6), not ram_bank slot 1 (2)"
+    assert sram_rld["mk2_draft"] == sram_rld["mk2_undo_snap"]
+    assert bytes(emu.uc.mem_read(slot1_addr, 256)) == slot1_bank_before
+    assert (sram_rld["mk2_flags"] & 0x01) != 0
 
-    # Way 2: HOLD MEMORY + Pad 4 -> full load slot 3 ("M 4 "), syncs mk2_draft, stays open
+    # Way 2: HOLD MEMORY + Pad 4 is DISABLED: "----", no stock load call, nothing mutates, release is silent
     emu.clear_trace()
+    sram_raw_before = bytes(emu.uc.mem_read(REWORKD_SRAM_BASE, REWORKD_SRAM_SIZE))
     emu.run_range(0x00001AA9, 0x00001AAC, regs={UC_ARM_REG_R0: 0, UC_ARM_REG_R1: 1})
     emu.run_range(0x00001A51, 0x00001A54, regs={UC_ARM_REG_R0: 0x0008, UC_ARM_REG_R1: 0})
     emu.run_range(0x00001A51, 0x00001A54, regs={UC_ARM_REG_R0: 0x0000, UC_ARM_REG_R1: 0})
     emu.run_range(0x00001AA9, 0x00001AAC, regs={UC_ARM_REG_R0: 0, UC_ARM_REG_R1: 0})
-    assert [e["slot"] for e in emu.events_named("FUN_00006094")] == [3]
-    assert [e["str4"] for e in emu.events_named("FUN_00001054")] == ["M 4 "]
+    assert len(emu.events_named("FUN_00006094")) == 0, "HOLD MEMORY + Pad 1..8 must not call the stock load"
+    assert [e["str4"] for e in emu.events_named("FUN_00001054")] == ["----"], "MEMORY release after a combo must not draw rLd"
+    assert len(emu.events_named("FUN_00001848")) == 0
+    assert bytes(emu.uc.mem_read(REWORKD_SRAM_BASE, REWORKD_SRAM_SIZE)) == sram_raw_before
     sram_m4 = emu.read_reworkd_sram()
-    assert sram_m4["voice_mode"] == 4 and sram_m4["mk2_draft"][2] == 4
+    assert sram_m4["voice_mode"] == 6 and sram_m4["mk2_draft"][2] == 6
+    assert emu.read_u8(RAM_SYNTH_STATE + 0x5B) == 1
     assert (sram_m4["mk2_flags"] & 0x01) != 0
 
     # Way 3: HOLD MEMORY + Pad 13 (k=12 -> slot 4) -> import ONLY 0xE0..0xEF ("I M5"), notes intact, stays open
@@ -1860,6 +1875,358 @@ def test_emu_09_mk2_menu_and_per_memory_save(emu: Tmpm330Emulator) -> Dict[str, 
     }
 
 
+class Mk2Rig:
+    """Drives the REAL Thumb-2 Mk2 Menu Pro hooks (0x1AA8 button, 0x1A50 touch, 0x2E20 main tick, 0x2D34 clock)."""
+
+    def __init__(self, emu: Tmpm330Emulator, playing: int = 1, step: int = 5, slot: int = 1) -> None:
+        self.emu = emu
+        emu.reset_sram()
+        emu.seed_glob_record(flags=GLOB_DEFAULT_FLAGS, midi_ch=0)
+        emu.call_fn(0x00003AE8, (0, 14, 0))  # lazy init -> Unison
+        emu.write_u8(RAM_TOUCH_STATE + 0x0F, 0x00)
+        emu.write_u16(RAM_TOUCH_STATE + 0x14, 0x0000)
+        emu.write_u8(RAM_SYNTH_STATE + 0x5B, slot)
+        emu.write_u8(RAM_SYNTH_STATE + 0x64, playing)
+        emu.write_u8(RAM_SYNTH_STATE + 0x0C, step)
+        emu.write_u32(0x20000214, 0)
+        emu.clear_trace()
+
+    def advance(self, delta_4ms: int) -> None:
+        self.emu.write_u32(0x20000214, self.emu.read_u32(0x20000214) + (delta_4ms << 3))
+
+    def button(self, idx: int, pressed: int) -> None:
+        sp_b, sp_a = self.emu.run_range(0x00001AA9, 0x00001AAC, regs={UC_ARM_REG_R0: idx, UC_ARM_REG_R1: pressed})
+        assert sp_a == sp_b
+
+    def touch(self, mask: int) -> None:
+        sp_b, sp_a = self.emu.run_range(0x00001A51, 0x00001A54, regs={UC_ARM_REG_R0: mask, UC_ARM_REG_R1: 0})
+        assert sp_a == sp_b
+
+    def poll(self) -> None:
+        sp_b, sp_a = self.emu.run_range(0x00002E21, 0x00002E24)
+        assert sp_a == sp_b
+
+    def clock(self) -> None:
+        sp_b, sp_a = self.emu.run_range(0x00002D35, 0x00002D38)
+        assert sp_a == sp_b
+
+    def set_step(self, step: int) -> None:
+        self.emu.write_u8(RAM_SYNTH_STATE + 0x0C, step)
+
+    def set_playing(self, playing: int) -> None:
+        self.emu.write_u8(RAM_SYNTH_STATE + 0x64, playing)
+
+    def set_live_voice(self, cc_val: int) -> None:
+        self.emu.call_fn(0x00003AE8, (0, 14, cc_val))
+
+    def sram(self) -> Dict[str, Any]:
+        return self.emu.read_reworkd_sram()
+
+    def raw_sram(self) -> bytes:
+        return bytes(self.emu.uc.mem_read(REWORKD_SRAM_BASE, REWORKD_SRAM_SIZE))
+
+    def str4(self) -> List[str]:
+        return [e["str4"] for e in self.emu.events_named("FUN_00001054")]
+
+    def stock_buttons(self) -> List[Tuple[int, int]]:
+        return [(e["btn_idx"], e["pressed"]) for e in self.emu.events_named("FUN_00007ac8")]
+
+    def stock_touches(self) -> List[int]:
+        return [e["touch_mask"] for e in self.emu.events_named("FUN_00007d58")]
+
+    def open_menu(self) -> None:
+        self.advance(100)
+        self.button(7, 1)
+        self.button(7, 0)
+        self.advance(15)
+        self.button(7, 1)
+        self.button(7, 0)
+        assert (self.sram()["mk2_flags"] & 0x01) != 0, "double-tap FUNC did not open the Mk2 menu"
+
+    def tap_pad(self, pad_0_15: int) -> None:
+        self.touch(1 << pad_0_15)
+        self.touch(0)
+
+    def mem_hold_pad(self, pad_0_15: int) -> None:
+        self.button(0, 1)
+        self.touch(1 << pad_0_15)
+        self.touch(0)
+        self.button(0, 0)
+
+    def bank_addr(self, slot: int) -> int:
+        return RAM_PATTERN_BANK + slot * 256
+
+    def seed_block(self, slot: int, block: bytes) -> None:
+        assert len(block) == 16
+        self.emu.uc.mem_write(self.bank_addr(slot) + 0xE0, block)
+
+
+def m2_block(voice_mode: int, chord_type: int = 0, arp_en: int = 0, gate: int = 50, swing: int = 0,
+             lfo_cfg: int = 0, cutoff: int = 0, seal: bool = True) -> bytes:
+    e0 = bytearray(16)
+    e0[0] = 0x4D
+    e0[1] = 0x32
+    e0[2] = voice_mode & 0xFF
+    e0[3] = (chord_type & 0x07) << 2
+    e0[4] = 0x01 if arp_en else 0x00
+    e0[5] = 3
+    e0[6] = gate & 0xFF
+    e0[7] = swing & 0xFF
+    e0[8] = lfo_cfg & 0xFF
+    e0[9] = cutoff & 0xFF
+    e0[12] = 0x5C
+    e0[14] = 0x15
+    xr = 0
+    for b in e0[:15]:
+        xr ^= b
+    e0[15] = xr if seal else (xr ^ 0x01)
+    return bytes(e0)
+
+
+# Mk2 defaults for GLOB flags 0x0061 (reworkd bits 8..15 == 0): independent literal from the spec.
+MK2_GLOB_DEFAULT_BLOCK = bytes([0x4D, 0x32, 0x00, 0x00, 0x00, 0x03, 0x32, 0x00,
+                                0x00, 0x00, 0x00, 0x00, 0x5C, 0x00, 0x15, 0x07])
+
+
+def test_emu_10_mk2_menu_pro_bad_paths(emu: Tmpm330Emulator) -> Dict[str, Any]:
+    """Real-binary (Thumb-2) bad/happy paths for the Mk2 Menu Pro rework: pending reopen, MEMORY rework,
+    import fallbacks, PLAY/REC with FUNC held, literal Undo after Live Apply / import."""
+    results: List[Dict[str, Any]] = []
+    failures: List[str] = []
+
+    def run(name: str, fn: Callable[[], None]) -> None:
+        try:
+            fn()
+            results.append({"scenario": name, "status": "PASS"})
+        except Exception as exc:  # noqa: BLE001 - collected and re-raised below with full evidence
+            results.append({"scenario": name, "status": "FAIL", "error": f"{type(exc).__name__}: {exc}"})
+            failures.append(f"{name}: {type(exc).__name__}: {exc}")
+
+    # ---- S1: reopen with PEND_BAR_APPLY / PEND_BAR_SAVE pending (PLAY|REC x playing|stopped) ----------
+    def sc_reopen(is_rec: int, stopped: int) -> None:
+        rig = Mk2Rig(emu, playing=1, step=5, slot=2)
+        notes = bytes((0x40 + (i & 0x3F)) for i in range(0xE0))
+        emu.uc.mem_write(RAM_ACTIVE_PAT, notes)
+        rig.open_menu()
+        rig.tap_pad(7)    # Poly3 staged
+        rig.tap_pad(13)   # dual env staged
+        btn = 3 if is_rec else 2
+        rig.button(btn, 1)
+        rig.button(btn, 0)
+        s = rig.sram()
+        assert (s["mk2_flags"] & 0x01) == 0 and (s["mk2_flags2"] & 0x04) != 0
+        assert bool(s["mk2_flags2"] & 0x08) == bool(is_rec)
+        assert s["voice_mode"] == 0, "queued apply must not have been applied yet"
+        if stopped:
+            rig.set_playing(0)  # stopped, but no clock tick / main poll served
+        emu.clear_trace()
+        rig.open_menu()     # reopen BEFORE the bar end
+        s = rig.sram()
+        assert s["voice_mode"] == 1 and (s["lfo_cfg"] & 0x40) != 0, "pending draft not committed on reopen"
+        assert s["mk2_undo_snap"][2] == 1 and (s["mk2_undo_snap"][8] & 0x40) != 0
+        assert s["mk2_draft"] == s["mk2_undo_snap"]
+        assert (s["mk2_flags2"] & 0x0C) == 0 and s["mk2_pending_slot"] == 0xFF
+        assert bytes(emu.uc.mem_read(RAM_ACTIVE_PAT, 0xE0)) == notes
+        if is_rec:
+            active_e0 = bytes(emu.uc.mem_read(RAM_ACTIVE_PAT + 0xE0, 16))
+            slot2_e0 = bytes(emu.uc.mem_read(rig.bank_addr(2) + 0xE0, 16))
+            assert active_e0[:2] == b"M2" and active_e0[2] == 1 and active_e0 == slot2_e0
+            xr = 0
+            for b in active_e0[:15]:
+                xr ^= b
+            assert xr == active_e0[15]
+            assert (s["glob_pending"] & 0x01) != 0, "REC reopen must request the (deferred) flash save"
+            if not stopped:
+                assert len(emu.events_named("FUN_00007534")) == 0, "flash committed while playing"
+                rig.set_playing(0)
+            rig.poll()
+            assert len(emu.events_named("FUN_00007534")) == 1, "deferred flash not serviced after stop"
+        else:
+            assert bytes(emu.uc.mem_read(RAM_ACTIVE_PAT + 0xE0, 2)) != b"M2"
+            assert (s["glob_pending"] & 0x01) == 0
+            rig.poll()
+            assert len(emu.events_named("FUN_00007534")) == 0
+
+    for is_rec in (0, 1):
+        for stopped in (0, 1):
+            run(f"reopen_pending_{'rec' if is_rec else 'play'}_{'stopped' if stopped else 'playing'}",
+                lambda a=is_rec, b=stopped: sc_reopen(a, b))
+
+    # ---- S2: HOLD MEMORY + Pad 1..8 is disabled (all eight pads) ---------------------------------------
+    def sc_mem_disabled() -> None:
+        rig = Mk2Rig(emu, playing=0, step=0, slot=1)
+        for k in range(8):
+            rig.seed_block(k, m2_block(k % 7, chord_type=k % 5, arp_en=k & 1))
+        notes = bytes((0x30 + i) & 0xFF for i in range(0xE0))
+        emu.uc.mem_write(RAM_ACTIVE_PAT, notes)
+        rig.set_live_voice(127)  # live Multi3Ch
+        rig.open_menu()
+        rig.tap_pad(0)           # draft differs from live
+        bank_before = bytes(emu.uc.mem_read(RAM_PATTERN_BANK, 8 * 256))
+        raw_before = rig.raw_sram()
+        for k in range(8):
+            emu.clear_trace()
+            rig.mem_hold_pad(k)
+            assert rig.str4() == ["----"], f"pad {k + 1}: {rig.str4()}"
+            assert len(emu.events_named("FUN_00006094")) == 0, "stock memory load must never be called"
+            assert len(emu.events_named("FUN_00001848")) == 0, "disabled combo must not redraw step LEDs"
+            assert rig.stock_buttons() == [] and rig.stock_touches() == []
+            assert rig.raw_sram() == raw_before, f"pad {k + 1} mutated SRAM"
+        assert bytes(emu.uc.mem_read(RAM_PATTERN_BANK, 8 * 256)) == bank_before
+        assert bytes(emu.uc.mem_read(RAM_ACTIVE_PAT, 0xE0)) == notes
+        assert emu.read_u8(RAM_SYNTH_STATE + 0x5B) == 1
+        s = rig.sram()
+        assert (s["mk2_flags2"] & 0x30) == 0 and (s["mk2_flags"] & 0x01) != 0 and s["voice_mode"] == 6
+
+    run("memory_pad1_8_disabled", sc_mem_disabled)
+
+    # ---- S3: rLd restores the LIVE state captured at open, not ram_bank ---------------------------------
+    def sc_rld_live() -> None:
+        rig = Mk2Rig(emu, playing=0, step=0, slot=1)
+        rig.seed_block(1, m2_block(2))   # active bank slot = Octave
+        rig.set_live_voice(127)          # live = Multi3Ch (6)
+        rig.open_menu()
+        rig.tap_pad(7)                   # 6 -> wraps to 0
+        assert rig.sram()["mk2_draft"][2] == 0
+        emu.clear_trace()
+        rig.button(0, 1)
+        rig.button(0, 0)
+        s = rig.sram()
+        assert rig.str4() == ["rLd "]
+        assert s["mk2_draft"][2] == 6 and s["mk2_draft"] == s["mk2_undo_snap"]
+        assert emu.read_u8(rig.bank_addr(1) + 0xE2) == 2 and s["voice_mode"] == 6
+        leds = emu.events_named("FUN_00001848")
+        assert leds and (leds[-1]["mask16"] & 0x0080) != 0 and (leds[-1]["mask16"] & 0x0001) == 0
+        assert (s["mk2_flags"] & 0x01) != 0
+
+    run("rld_from_live_snapshot", sc_rld_live)
+
+    # ---- S4: import (Pad 9..16) with valid / invalid / corrupt / out-of-range slots ----------------------
+    def sc_import() -> None:
+        rig = Mk2Rig(emu, playing=0, step=0, slot=0)
+        valid5 = m2_block(5, chord_type=4)
+        rig.seed_block(4, valid5)                                   # pad 13 -> I M5
+        rig.seed_block(5, b"SE" + bytes(14))                         # pad 14: no 'M','2' header
+        rig.seed_block(6, m2_block(3, seal=False))                  # pad 15: XOR corrupt
+        rig.seed_block(7, b"MX" + bytes(14))                         # pad 16: header 'M','X'
+        rig.seed_block(2, m2_block(9, gate=0, swing=200, cutoff=255))  # pad 11: raw out-of-range bytes
+        notes = bytes((0x70 + i) & 0xFF for i in range(0xE0))
+        emu.uc.mem_write(RAM_ACTIVE_PAT, notes)
+        rig.open_menu()
+        live_before = rig.sram()["voice_mode"]
+        for pad, label, expected in (
+            (12, "I M5", valid5),
+            (13, "I M6", MK2_GLOB_DEFAULT_BLOCK),
+            (14, "I M7", MK2_GLOB_DEFAULT_BLOCK),
+            (15, "I M8", MK2_GLOB_DEFAULT_BLOCK),
+        ):
+            emu.clear_trace()
+            rig.mem_hold_pad(pad)
+            assert rig.str4() == [label], f"pad {pad + 1}: {rig.str4()}"
+            assert bytes(rig.sram()["mk2_draft"]) == expected, f"pad {pad + 1}: draft {bytes(rig.sram()['mk2_draft']).hex()}"
+            assert rig.sram()["voice_mode"] == live_before
+            assert bytes(emu.uc.mem_read(RAM_ACTIVE_PAT, 0xE0)) == notes
+            assert len(emu.events_named("FUN_00006094")) == 0
+        # Out-of-range slot: raw draft keeps 9, the commit clamps the live engine.
+        emu.clear_trace()
+        rig.mem_hold_pad(10)
+        assert rig.str4() == ["I M3"] and rig.sram()["mk2_draft"][2] == 9
+        rig.button(2, 1)
+        rig.button(2, 0)
+        s = rig.sram()
+        assert s["voice_mode"] == 0 and s["arp_gate"] == 5 and s["seq_swing"] == 127 and s["lfo_cutoff_depth"] == 127
+        assert bytes(emu.uc.mem_read(RAM_ACTIVE_PAT, 0xE0)) == notes
+
+    run("import_valid_invalid_corrupt_out_of_range", sc_import)
+
+    # ---- S5: PLAY / REC pressed while FUNC is held ------------------------------------------------------
+    def sc_func_held_exit(exit_btn: int) -> None:
+        # DEF-MK2-01: FUNC-down is swallowed in the menu, so the stock must see NO FUNC traffic at all.
+        rig = Mk2Rig(emu, playing=1, step=5, slot=1)
+        rig.open_menu()
+        rig.tap_pad(7)
+        emu.clear_trace()
+        rig.button(7, 1)
+        rig.button(exit_btn, 1)
+        assert (rig.sram()["mk2_flags"] & 0x01) == 0
+        rig.button(7, 0)
+        orphans = rig.stock_buttons()
+        assert orphans == [], f"DEF-MK2-01: stock saw FUNC traffic it never saw pressed: {orphans}"
+        assert (rig.sram()["mk2_flags"] & 0x02) == 0, "DEF-MK2-01: orphan FUNC release armed a double tap"
+
+    run("func_held_then_play_no_orphan_release", lambda: sc_func_held_exit(2))
+    run("func_held_then_rec_no_orphan_release", lambda: sc_func_held_exit(3))
+
+    def sc_func_pass_rec_balanced() -> None:
+        rig = Mk2Rig(emu, playing=1, step=5, slot=1)
+        rig.open_menu()
+        rig.tap_pad(7)
+        emu.clear_trace()
+        rig.button(7, 1)
+        rig.touch(0x0400)    # FUNC_PASS: stock press (7,1) + forwarded touch
+        rig.touch(0x0400)    # second event with PASS already active
+        rig.button(3, 1)     # REC exits
+        assert (rig.sram()["mk2_flags"] & 0x01) == 0 and rig.str4()[-1] == "S M2"
+        rig.button(7, 0)
+        assert rig.stock_buttons() == [(7, 1), (7, 0)], rig.stock_buttons()
+        assert rig.stock_touches() == [0x0400, 0x0400]
+
+    run("func_pass_then_rec_press_release_balanced", sc_func_pass_rec_balanced)
+
+    # ---- S6: literal Undo after Live Apply and after an import -------------------------------------------
+    def sc_undo_literal() -> None:
+        rig = Mk2Rig(emu, playing=1, step=5, slot=1)
+        rig.seed_block(4, m2_block(4, chord_type=4))
+        rig.set_live_voice(127)  # live Multi3Ch (6) before opening
+        rig.open_menu()
+        rig.button(1, 1)
+        rig.button(1, 0)         # STEP MODE ON
+        rig.mem_hold_pad(12)     # import M5 (Chord)
+        assert (rig.sram()["mk2_flags2"] & 0x02) != 0
+        rig.advance(94 * 4)
+        rig.poll()
+        assert (rig.sram()["mk2_flags2"] & 0x04) != 0
+        rig.set_step(15)
+        rig.clock()
+        rig.set_step(0)
+        rig.clock()
+        assert rig.sram()["voice_mode"] == 4, "Live Apply did not commit the imported Chord"
+        emu.clear_trace()
+        rig.button(7, 1)
+        rig.button(7, 0)
+        s = rig.sram()
+        assert (s["mk2_flags"] & 0x01) == 0 and rig.str4() == ["Undo"]
+        assert s["voice_mode"] == 6, "Undo must restore the pre-menu snapshot (6)"
+        assert s["mk2_flags2"] == 0x01 and s["mk2_pending_slot"] == 0xFF
+        # Nothing may be re-applied later (the queued Live Apply was withdrawn by Undo).
+        rig.set_step(15)
+        rig.clock()
+        rig.set_step(0)
+        rig.clock()
+        assert rig.sram()["voice_mode"] == 6
+
+    run("undo_literal_after_live_apply_and_import", sc_undo_literal)
+
+    def sc_live_apply_stopped_immediate() -> None:
+        rig = Mk2Rig(emu, playing=0, step=0, slot=1)
+        rig.open_menu()
+        rig.button(1, 1)
+        rig.button(1, 0)
+        rig.tap_pad(7)
+        rig.advance(93 * 4)
+        rig.poll()
+        assert rig.sram()["voice_mode"] == 0
+        rig.advance(4)
+        rig.poll()
+        assert rig.sram()["voice_mode"] == 1 and (rig.sram()["mk2_flags"] & 0x01) != 0
+
+    run("live_apply_stopped_commits_at_94", sc_live_apply_stopped_immediate)
+
+    if failures:
+        raise AssertionError("T-EMU-10 sub-scenario failures: " + " | ".join(failures))
+    return {"subScenarios": len(results), "results": results}
+
+
 def run_all(bin_path: Path = DEFAULT_FW_BIN_PATH) -> Dict[str, Any]:
     if not bin_path.exists():
         raise FileNotFoundError(f"Firmware binary not found: {bin_path}")
@@ -1880,6 +2247,7 @@ def run_all(bin_path: Path = DEFAULT_FW_BIN_PATH) -> Dict[str, Any]:
         ("T-EMU-07", "DSP ISR Fast 0xA2D8 -> 0xB838", test_emu_07_dsp_isr_fast),
         ("T-EMU-08", "Hardware Flash/SRAM/Stack Protection", test_emu_08_hardware_protection),
         ("T-EMU-09", "Mk2 Menu, 18 Trampolines & Per-Memory 0xE0..0xEF", test_emu_09_mk2_menu_and_per_memory_save),
+        ("T-EMU-10", "Mk2 Menu Pro bad paths (reopen pending, MEMORY rework, import, FUNC held, Undo)", test_emu_10_mk2_menu_pro_bad_paths),
     ]
 
     results: List[Dict[str, Any]] = []

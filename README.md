@@ -6,7 +6,7 @@
 
 [![Download v2.0 (.wav)](https://img.shields.io/badge/Download-v2.0_(.wav)-D4A843?style=for-the-badge)](https://github.com/labestiaroot/vbassreworkd/releases/tag/v2.0)
 [![Status: Live Hardware Beta](https://img.shields.io/badge/Status-Live_Hardware_Beta-2ea44f?style=flat-square)](#-beta-status-whats-verified-live-vs-pending)
-[![Mk2 Menu Pro: Emulator-Verified · Ready for Live Test](https://img.shields.io/badge/Mk2_Menu_Pro-Ready_for_Live_Test_(9%2F9_Emu_%2B_9%2F9_C11)-1f6feb?style=flat-square)](#-beta-status-whats-verified-live-vs-pending)
+[![Mk2 Menu Pro: Emulator-Verified · Ready for Live Test](https://img.shields.io/badge/Mk2_Menu_Pro-Ready_for_Live_Test_(10%2F10_Unicorn_%2B_31_Suites)-1f6feb?style=flat-square)](#-beta-status-whats-verified-live-vs-pending)
 [![External MIDI: Untested Live](https://img.shields.io/badge/External_MIDI-Untested_Live-fb8500?style=flat-square)](#-beta-status-whats-verified-live-vs-pending)
 [![Downgrade: Reversible to v1.02](https://img.shields.io/badge/Downgrade-Reversible_to_v1.02-1f6feb?style=flat-square)](./FLASHING.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-6e7681?style=flat-square)](./LICENSE)
@@ -27,7 +27,7 @@ Every extended feature starts switched **Off** so your Volca Bass boots and play
 
 ## ✨ What It Unlocks
 
-- **🎛️ Live Mk2 Menu Pro (`Double-Tap FUNC`) & Per-Memory `M1..M8` Save** — Double-tap **`FUNC`** mid-jam (no reboot, no MIDI needed!) to stage changes safely in a live draft without glitching audio. **Hold any pad `1–15` for `0.3 s`** to peek its current setting on the 7-segment display, or **short-tap** (`< 0.3 s`) to cycle `Arp`, `Latch` (Pad 5), `Poly3`, `Chord`, `LFO 2.0`, `Dual ADSR`, `Swing`, and `Drift` (`Pad 16` shows `----`, reserved for future VCO Polyrhythm/Polymeter). Toggle **`STEP MODE`** for `1.5 s` debounced Live Apply, use **`MEMORY`** to reload or import sound settings across patterns while keeping your notes, **`FUNC`** for stock combos or Literal Undo, and **`PLAY`** / **`REC`** for seamless **Bar-End Apply**.
+- **🎛️ Live Mk2 Menu Pro (`Double-Tap FUNC`) & Per-Memory `M1..M8` Save** — Double-tap **`FUNC`** mid-jam (no reboot, no MIDI needed!) to stage changes safely in a live draft without glitching audio. **Hold any pad `1–15` for `0.3 s`** to peek its current setting on the 7-segment display, or **short-tap** (`< 0.3 s`) to cycle `Arp`, `Latch` (Pad 5), `Poly3`, `Chord`, `LFO 2.0`, `Dual ADSR`, `Swing`, and `Drift` (`Pad 16` shows `----`, reserved for future VCO Polyrhythm/Polymeter). Toggle **`STEP MODE`** for `1.5 s` debounced Live Apply, use **`MEMORY`** to revert to the entry live state (`rLd `) or import sound settings across patterns while keeping your notes (`I M1..M8`), **`FUNC`** for stock combos or Literal Undo, and **`PLAY`** / **`REC`** for seamless **Bar-End Apply**.
 - **🎹 Paraphonic `Poly3` & 7 Voice Modes** — Play 3-note analog chords on the touch strip or MIDI keyboard with root-preserving Smart Voice Stealing (`Poly3`), or switch between `Unison`, `Octave`, `Fifth`, `Chord` (8 chord types), `VcoCycle`, and 3-channel `Multi-3Ch`, complete with Single-Trigger and Multi-Trigger envelope modes.
 - **🔁 Built-in Arpeggiator + Live Latch + `Arp-Rec-16`** — Sync to internal clock, `SYNC IN`, or MIDI Clock (`Up`, `Down`, `Up-Down`, `Order`, `Random`; `1–4` octaves; `1/4–1/32` divisions; Swing & Gate). Flip Latch on the fly mid-jam via **Pad 5 (`Ltc1`/`Ltc0`) inside the Live Mk2 Menu Pro** (or `CC 84` / Global Step 10) with **Latch-on-Play** (`PLAY` required, auto-flushes on stop), or arm **`REC`** and hold a chord to auto-record a 16-step riff into the sequencer (`Arp-Rec-16`) with automatic disarm at Step 16.
 - **🎚️ Split Dual ADSR & Dynamic Velocity** — Separate the VCF and VCA envelopes (`dEn1`), shape filter cutoff smoothly over MIDI (`CC 74` with pot-follow bypass until received), and add punchy velocity-to-VCF accent and VCA dynamics (`VLo1`).
@@ -41,25 +41,26 @@ Every extended feature starts switched **Off** so your Volca Bass boots and play
 
 ## 🎛️ Live Mk2 Menu Pro (`Double-Tap FUNC`)
 
-> **Status:** Emulator-Verified (`9/9` Unicorn ARM Cortex-M3 + `9/9` C11) · **Ready for Live Hardware Test**
+> **Status:** Emulator-Verified (`10/10` Unicorn ARM Cortex-M3 + `31` Host-Sim Suites + Fuzz + `99/99` Mutants Killed) · **Ready for Live Hardware Test**
 
 Double-tapping **`FUNC`** (`Mh2 `) opens a non-destructive **Staged Draft** overlay so you can audition and prepare changes mid-set without cutting notes or restarting the sequencer:
 
 - **Pads `1–15` (Tap vs. Hold):** **Short-tap** (`< 0.3 s`) cycles the parameter in your staged draft; **Hold (`0.3 s`)** peeks the current 7-segment code without changing anything.
 - **Pad `16` (`----`):** Explicitly **reserved for future VCO Polyrhythm / Polymeter** (does not alter audio or draft).
-- **Glitch-Free Bar-End Apply:** When the sequencer is running (`PLAY`), confirming edits waits until the 16-step bar wraps back to Step 1 before switching sound parameters—or applies immediately if stopped.
+- **Glitch-Free Bar-End Apply & Pending Reopen Safety:** When the sequencer is running (`PLAY`), confirming edits waits until the 16-step bar wraps back to Step 1 before switching sound parameters—or applies immediately if stopped. If you exit with `PLAY`/`REC` and reopen the menu before the pattern ends, any pending commit is applied/saved first so nothing is lost and the new session's Undo starts from that state.
+- **Sustained-Note Preservation:** Applying changes only cuts held notes when voice structure changes (voice mode, chord/trigger, arp enable, waveforms, mute, octaves); gate, swing, division, LFO, drift, and velocity edits leave sustained notes ringing.
 - **Per-Memory `M1..M8` Footer Storage:** Each 256-byte pattern slot saves its 16-byte Mk2 sound configuration in the 240-byte pattern slot footer region (after the 224 bytes of sequence notes/motion, leaving the 12-byte VCO Polyrhythm/Polymeter reservation intact).
 
 | Control | Gesture Inside Mk2 Menu Pro | 7-Segment | Behavior |
 | :--- | :--- | :---: | :--- |
 | **`FUNC`** | **Hold `FUNC` + Tap Pad `1..16`** | Stock | Passes through stock `FUNC` combos (e.g., `FUNC + 11` Sustain, `FUNC + 4..6` Wave) and **stays open** in Mk2 Menu Pro. |
 | **`FUNC`** | **Clean Tap `FUNC`** | `Undo` | **Literal Undo** (restores pre-menu snapshot even after `STEP MODE` Live Apply has committed) and exits. |
-| **`MEMORY`** | **Clean Tap `MEMORY`** | `rLd ` | Reloads the staged draft from the active slot (`M1..M8`, or Global defaults if empty) and **stays open**. |
-| **`MEMORY`** | **Hold `MEMORY` + Pad `1..8`** | `M 1 ` .. `M 8 ` | Full pattern + sound load of Memory `1..8`, synced into the staged draft, and **stays open**. |
+| **`MEMORY`** | **Clean Tap `MEMORY`** | `rLd ` | Reloads the staged draft to the **live state active when the menu was opened** (does not reload saved Flash memory) and **stays open**. |
+| **`MEMORY`** | **Hold `MEMORY` + Pad `1..8`** | `----` | **Disabled inside the menu** (alters neither sound, notes, nor active memory) so `FUNC` Literal Undo stays 100% deterministic. |
 | **`MEMORY`** | **Hold `MEMORY` + Pad `9..16`** | `I M1` .. `I M8` | **Import Sound Settings Only** from `M1..M8` into the draft **while keeping your current sequence notes intact**, and **stays open**. |
-| **`STEP MODE`** | **Tap `STEP MODE`** | `LIon` / `LIoF` | Toggles **Live Apply** (`STEP MODE` LED on/off). When `LIon`, edits wait **`1.5 s`** of idle time then schedule a **Bar-End Apply** while staying open. |
-| **`PLAY`** | **Tap `PLAY`** | `LIVE` | Commits staged draft to live RAM at **Bar-End** (or immediately if stopped) without touching Flash, and exits. |
-| **`REC`** | **Tap `REC`** | `S M1` .. `S M8` | Commits staged draft at **Bar-End**, saves into the active Memory slot (`M1..M8`) with safe deferred Flash write on stop, and exits. |
+| **`STEP MODE`** | **Tap `STEP MODE`** | `LIon` / `LIoF` | Toggles **Live Apply** (`STEP MODE` LED on/off). When `LIon`, every new edit **resets** a `1.5 s` idle wait; after `1.5 s` with no edits it queues a **Bar-End Apply** (or immediate if stopped). Turning `LIoF` does **not** cancel an already-queued apply. |
+| **`PLAY`** | **Tap `PLAY`** | `LIVE` | Commits staged draft to live RAM at **Bar-End** (or immediately if stopped) without touching Flash, and exits (cleanly suppresses orphan `FUNC` release if `FUNC` was held). |
+| **`REC`** | **Tap `REC`** | `S M1` .. `S M8` | Commits staged draft at **Bar-End**, saves into the active Memory slot (`M1..M8`) with safe deferred Flash write on stop, and exits (cleanly suppresses orphan `FUNC` release if `FUNC` was held). |
 
 See [`USAGE.md`](./USAGE.md) for the full 16-pad table and step-by-step live workflows.
 
@@ -71,9 +72,10 @@ See [`USAGE.md`](./USAGE.md) for the full 16-pad table and step-by-step live wor
 > **NEVER play the `.wav` updater through speakers, studio monitors, or headphones!**
 > The FSK update audio uses high-amplitude pulses that can destroy speaker drivers or hurt your ears. Always plug your audio output directly into the Volca Bass **`SYNC IN`** jack before pressing play.
 
-1. **Download the updater:** Grab **`volca_bass_reworkd_v2.0.wav`** from [GitHub Releases](https://github.com/labestiaroot/vbassreworkd/releases/tag/v2.0).
+1. **Download the updater:** Grab **`volca_bass_reworkd_v2.0.wav`** and **`SHA256SUMS.txt`** from [GitHub Releases](https://github.com/labestiaroot/vbassreworkd/releases/tag/v2.0).
+   > **`v2.0` Rolling Release:** `v2.0` is a single rolling release—assets are replaced in-place under the same tag as fixes land. Always verify the `.wav` SHA-256 against the release `SHA256SUMS.txt` before flashing; two downloads of the same tag on different dates may differ.
    <details>
-   <summary>Optional: verify the SHA-256 checksum against <code>SHA256SUMS.txt</code></summary>
+   <summary>Verify the SHA-256 checksum against <code>SHA256SUMS.txt</code></summary>
 
    ```bash
    # Linux / macOS
@@ -100,7 +102,7 @@ Need full troubleshooting tips or step-by-step downgrade instructions back to `v
 | **16-Key Capacitive Touch Strip + Anti-Stuck & `STEP REC` Hardening** | **✅ Verified Live on Hardware** | Includes `FUNC + pad` and live `OCTAVE` shift anti-stuck note release plus 100% stock `STEP REC` passthrough. |
 | **Built-in Arpeggiator (`Latch-on-Play`, `Arp-Rec-16`)** | **✅ Verified Live on Hardware** | Live touch arpeggiator, Latch-on-Play (holds while `PLAY` runs, auto-flushes on stop), and 16-step auto-disarming capture verified. |
 | **`Poly3` 3-Voice Paraphonic Touch Play** | **✅ Verified Live on Hardware** | Live 3-voice chords from the touch strip with Single-Trigger physical VCO gate unmuting and front-panel VCO group preservation. |
-| **Live Mk2 Menu Pro (`Double-Tap FUNC`) & Per-Memory `M1..M8` Save** | **🧪 Emulator-Verified (`9/9` Unicorn + `9/9` C11) · Ready for Live Hardware Test** | Staged Draft, Bar-End Apply, `STEP MODE` Live Switch (`1.5 s`), Dual `FUNC` (Stock Passthrough + Literal Undo), 3-Way `MEMORY` (`M 1..8`, `I M1..8`, `rLd`), and `PLAY`/`REC` Per-Memory Save verified in ARM Cortex-M3 emulation & C11 host simulation; awaiting live hardware confirmation. |
+| **Live Mk2 Menu Pro (`Double-Tap FUNC`) & Per-Memory `M1..M8` Save** | **🧪 Emulator-Verified (`10/10` Unicorn + `31` Host Suites) · Ready for Live Hardware Test** | Staged Draft, Bar-End Apply (including reopen-pending commit & sustained-note preservation), `STEP MODE` resetting `1.5 s` debounce (`LIoF` preserves queued apply), Dual `FUNC` (Stock Passthrough, Literal Undo, and `FUNC+PLAY`/`REC` clean exit), `MEMORY` (`rLd ` entry-state reload, `----` disabled on `1..8`, `I M1..M8` sound-only import), and `PLAY`/`REC` Per-Memory Save verified in ARM Cortex-M3 emulation & C11 host simulation; awaiting live hardware confirmation. |
 | **External MIDI DIN IN / OUT & MIDI-Driven Features** | **🧪 Emulator-Verified · `UNTESTED LIVE`** | **NOT yet tested on physical hardware MIDI DIN.** Validated in C11 simulation + Unicorn ARM Cortex-M3 emulation only. Covers `Multi-3Ch`, extended MIDI CCs (`CC 1, 14–26, 31, 46, 70–119`), `Program Change 0–15`, External `24 PPQN` MIDI Clock sync, `MIDI TX Echo`, Split Dual ADSR via CC, `LFO 2.0` via CC, and Analog Drift via CC. |
 
 > [!CAUTION]
@@ -136,10 +138,10 @@ python tests/test_cortex_m3_unicorn.py --json
 ```
 
 ### Verification Summary & Resource Budgets
-- **ARM Cortex-M3 Memory Budgets (`-Oz -flto`):** **`9,736 / 10,240 B`** Flash cave used (**`504 B` free**) and exact **`116 B` SRAM** (`984 B` MSP stack preserved).
-- **Host C11 Simulation:** **`9/9`** test suites passing in CI (`-std=c11 -Wall -Wextra -Werror -pedantic -Wvla`, including the full 6-flow Mk2 Menu Pro suite).
-- **ARM Cortex-M3 Binary Emulation:** **`9/9`** Unicorn scenarios (`T-EMU-01..T-EMU-09`) passing with bounded `36`-instruction ISR budget (`<= 45` threshold), zero illegal Flash/SRAM writes, and an untouched Cypress `PSoC 1` touch controller image (`P0.08`).
-- Full engineering ledger and live-discovered bugfix notes are documented in [`EMULATION-REPORT.md`](./EMULATION-REPORT.md).
+- **ARM Cortex-M3 Memory Budgets (`-Oz -flto`):** **`9,744 / 10,240 B`** Flash cave used (**`496 B` free**) and exact **`116 B` SRAM** (`984 B` MSP stack preserved).
+- **ARM Cortex-M3 Binary Emulation:** **`10/10`** Unicorn scenarios (`T-EMU-01..T-EMU-10`, with `T-EMU-10` covering Mk2 Menu Pro bad paths in machine code), bounded DSP ISR (`<= 36` instructions vs. `45` limit), `0` Flash writes, `0` out-of-overlay SRAM writes, `minSp` safely above the stack guard, and an untouched Cypress `PSoC 1` touch controller image (`P0.08`).
+- **Mk2 Menu Pro Test Pyramid:** **L1** unit (`8` suites, `2,763` checks) · **L2** host-sim integration (`31` suites) · **L2b** deterministic fuzzing (`5,000` sequences, `~119k` events, `~65.9M` invariant checks) · **L3** Unicorn Thumb-2 E2E (`10/10` scenarios) · **L4** mutation testing (**`99/99`** non-equivalent mutants killed out of `101` injected, `2` justified equivalents; **`100%`** line coverage and **`99.1%`** branch coverage on menu logic).
+- Full engineering ledger, test pyramid details, and known limitations are documented in [`EMULATION-REPORT.md`](./EMULATION-REPORT.md).
 
 </details>
 
@@ -149,9 +151,9 @@ python tests/test_cortex_m3_unicorn.py --json
 
 | Document | What You'll Find Inside |
 | :--- | :--- |
-| [**`USAGE.md`**](./USAGE.md) | 5-minute jam recipes (no MIDI needed!), Live Mk2 Menu Pro (`Double-Tap FUNC`, Staged Draft, Bar-End Apply, `STEP MODE`, Dual `FUNC`, 3-Way `MEMORY`, Per-Memory `M1..M8`), Global Menu `Steps 1–16`, 7 Voice Modes, Arpeggiator (`Arp-Rec-16`), Dual ADSR, and LFO 2.0 |
+| [**`USAGE.md`**](./USAGE.md) | 5-minute jam recipes (no MIDI needed!), Live Mk2 Menu Pro (`Double-Tap FUNC`, Staged Draft, Bar-End Apply, `STEP MODE`, Dual `FUNC`, `MEMORY` `rLd`/`----`/`I M1..M8`, Per-Memory `M1..M8`), Global Menu `Steps 1–16`, 7 Voice Modes, Arpeggiator (`Arp-Rec-16`), Dual ADSR, and LFO 2.0 |
 | [**`FLASHING.md`**](./FLASHING.md) | Before-you-start checklist, 3-minute `SYNC IN` flashing, `POWER + REC` check (`2.00` / `P0.08`), returning to stock `v1.02`, BYO-ROM build, and troubleshooting |
 | [**`MIDI-MAP.md`**](./MIDI-MAP.md) | Complete 1:1 MIDI CC reference (`48` `REWORKD` CCs + stock CCs), `Program Change 0–15`, and Global Menu flags *(MIDI DIN `UNTESTED LIVE`)* |
 | [**`DISCLAIMER.md`**](./DISCLAIMER.md) | Full legal disclaimer, bricking risk notice, and clean-room binary policy (**EN + ES**) |
-| [**`EMULATION-REPORT.md`**](./EMULATION-REPORT.md) | Detailed hardware vs. emulator test ledger, memory budgets (`116 B` SRAM, `9,736 / 10,240 B` cave), and Unicorn Cortex-M3 verification results |
+| [**`EMULATION-REPORT.md`**](./EMULATION-REPORT.md) | Detailed hardware vs. emulator test ledger, Test Pyramid (`L1..L4`), memory budgets (`116 B` SRAM, `9,744 / 10,240 B` cave), known limitations, and Unicorn Cortex-M3 verification results |
 | [**`LICENSE`**](./LICENSE) | MIT License with explicit hardware damage/bricking exclusion |

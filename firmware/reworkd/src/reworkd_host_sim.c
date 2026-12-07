@@ -61,6 +61,17 @@ void reworkd_sim_clear_events(reworkd_sim_ctx_t *ctx) {
     ctx->eg_event_count = 0u;
 }
 
+void reworkd_sim_clear_stock_btn_log(reworkd_sim_ctx_t *ctx) {
+    uint8_t i;
+    if (ctx == NULL) {
+        return;
+    }
+    ctx->stock_btn_log_n = 0u;
+    for (i = 0u; i < 32u; i++) {
+        ctx->stock_btn_log[i] = 0u;
+    }
+}
+
 reworkd_sram_t *reworkd_sim_get_sram(void) {
     return reworkd_sram_ptr();
 }
@@ -285,17 +296,6 @@ void reworkd_plat_restore_panel_leds(void) {
     }
 }
 
-void reworkd_plat_load_memory_slot(uint8_t slot_0_7) {
-    uint8_t slot = (uint8_t)(slot_0_7 & 0x07u);
-    if (g_sim_ctx == NULL) {
-        return;
-    }
-    reworkd_plat_copy_256b(g_sim_ctx->active_pattern, g_sim_ctx->ram_patterns[slot]);
-    g_sim_ctx->active_mem_slot = slot;
-    (void)reworkd_mem_unpack_slot(g_sim_ctx->active_pattern);
-    g_sim_ctx->mem_load_count += 1u;
-}
-
 uint8_t reworkd_plat_get_active_mem_slot(void) {
     return (g_sim_ctx != NULL) ? (uint8_t)(g_sim_ctx->active_mem_slot & 0x07u) : 0u;
 }
@@ -353,10 +353,15 @@ void reworkd_plat_stock_touch(uint16_t touch_mask, uint8_t extra) {
 }
 
 void reworkd_plat_stock_button(uint32_t btn_idx, uint32_t pressed) {
-    (void)btn_idx;
-    (void)pressed;
     if (g_sim_ctx != NULL) {
         g_sim_ctx->stock_button_count += 1u;
+        if (g_sim_ctx->stock_btn_log_n < 32u) {
+            g_sim_ctx->stock_btn_log[g_sim_ctx->stock_btn_log_n] =
+                (uint8_t)((((uint8_t)btn_idx & 0x7Fu) << 1) | (pressed != 0u ? 1u : 0u));
+        }
+        if (g_sim_ctx->stock_btn_log_n < 255u) {
+            g_sim_ctx->stock_btn_log_n = (uint8_t)(g_sim_ctx->stock_btn_log_n + 1u);
+        }
     }
 }
 

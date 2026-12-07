@@ -36,7 +36,6 @@ typedef void     (*fn_v_u16_u8_t)(uint16_t, uint8_t);
 #define STOCK_FUN_00004D10   STOCK_FN(0x00004D10u, fn_u32_u32_u32_u32_t)
 #define STOCK_FUN_000053F8   STOCK_FN(0x000053F8u, fn_v_u32_t)
 #define STOCK_FUN_00005594   STOCK_FN(0x00005594u, fn_v_v_t)
-#define STOCK_FUN_00006094   STOCK_FN(0x00006094u, fn_v_u32_t)
 #define STOCK_FUN_00006230   STOCK_FN(0x00006230u, fn_v_v_t)
 #define STOCK_FUN_00007080   STOCK_FN(0x00007080u, fn_v_u32_t)
 #define STOCK_FUN_00007230   STOCK_FN(0x00007230u, fn_v_v_t)
@@ -228,10 +227,6 @@ REWORKD_TEXT_SEC void reworkd_plat_seq_transport(uint8_t cmd) {
 REWORKD_TEXT_SEC void reworkd_plat_restore_panel_leds(void) {
     STOCK_FUN_000048C4();
     STOCK_FUN_000053F8(0u);
-}
-
-REWORKD_TEXT_SEC void reworkd_plat_load_memory_slot(uint8_t slot_0_7) {
-    STOCK_FUN_00006094((uint32_t)(slot_0_7 & 7u));
 }
 
 /* ------------------------------------------------------------------------- */

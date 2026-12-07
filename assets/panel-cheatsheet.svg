@@ -50,17 +50,17 @@
       Clean tap FUNC = Literal Undo (even after Live) + Exit
     </text>
 
-    <text x="20" y="238" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#60A5FA">
+    <text x="20" y="236" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#60A5FA">
       MEMORY:
-      <tspan font-weight="500" fill="#E5E7EB"> Tap = Reload (rLd) · Hold+1..8 = M 1..8</tspan>
+      <tspan font-weight="500" fill="#E5E7EB"> Tap = rLd (entry state) · Hold+1..8 = ----</tspan>
     </text>
-    <text x="20" y="256" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="500" fill="#C4C9D4">
-      Hold + 9..16 = Import sound only (I M1..8, keeps notes!)
+    <text x="20" y="254" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="500" fill="#C4C9D4">
+      Hold + 9..16 = Import sound (I M1..M8, keeps notes)
     </text>
 
-    <text x="20" y="281" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#C084FC">
+    <text x="20" y="279" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#C084FC">
       STEP MODE:
-      <tspan font-weight="500" fill="#E5E7EB"> Live Switch (LIon/LIoF, 1.5s -&gt; Bar-End)</tspan>
+      <tspan font-weight="500" fill="#E5E7EB"> LIon/LIoF · 1.5s idle debounce -&gt; Bar-End</tspan>
     </text>
 
     <line x1="20" y1="296" x2="340" y2="296" stroke="#2A2E38" stroke-width="1"/>

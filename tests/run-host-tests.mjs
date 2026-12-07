@@ -13,6 +13,8 @@ const HAL_ROOT = path.join(REPO_ROOT, 'firmware', 'hal');
 const REWORKD_INCLUDE = path.join(REWORKD_ROOT, 'include');
 const HAL_INCLUDE = path.join(HAL_ROOT, 'include');
 const TEST_C_FILE = path.join(__dirname, 'test_reworkd_host.c');
+const TEST_UNIT_C_FILE = path.join(__dirname, 'test_mk2_menu_unit.c');
+const TEST_FUZZ_C_FILE = path.join(__dirname, 'test_mk2_menu_fuzz.c');
 
 function resolveZigExecutable() {
   if (process.env.ZIG_EXE && fs.existsSync(process.env.ZIG_EXE)) {
@@ -42,10 +44,26 @@ function runHostSuite(zigExe) {
   const objDir = path.join(tmpDir, 'obj');
   fs.mkdirSync(objDir, { recursive: true });
 
-  const exePath = path.join(
-    tmpDir,
-    process.platform === 'win32' ? 'test_reworkd_host.exe' : 'test_reworkd_host'
-  );
+  const suites = [
+    {
+      name: 'host',
+      src: TEST_C_FILE,
+      exe: path.join(tmpDir, process.platform === 'win32' ? 'test_reworkd_host.exe' : 'test_reworkd_host'),
+      pattern: /REWORKD firmware C11 host emulation suite PASSED \(31\/31 suites\)/
+    },
+    {
+      name: 'unit',
+      src: TEST_UNIT_C_FILE,
+      exe: path.join(tmpDir, process.platform === 'win32' ? 'test_mk2_menu_unit.exe' : 'test_mk2_menu_unit'),
+      pattern: /MK2 L1 unit suite PASSED \(8\/8 suites, \d+ checks\)/
+    },
+    {
+      name: 'fuzz',
+      src: TEST_FUZZ_C_FILE,
+      exe: path.join(tmpDir, process.platform === 'win32' ? 'test_mk2_menu_fuzz.exe' : 'test_mk2_menu_fuzz'),
+      pattern: /MK2 L2b fuzz suite PASSED \(5000 sequences,/
+    }
+  ];
 
   const halSources = [
     ...listCSources(path.join(HAL_ROOT, 'src', 'common')),
@@ -102,26 +120,30 @@ function runHostSuite(zigExe) {
       objs.push(obj);
     }
 
-    execFileSync(
-      zigExe,
-      [
-        'cc',
-        ...commonFlags,
-        '-DREWORKD_TARGET_HOST=1',
-        `-I${REWORKD_INCLUDE}`,
-        `-I${HAL_INCLUDE}`,
-        TEST_C_FILE,
-        ...objs,
-        '-o',
-        exePath
-      ],
-      { encoding: 'utf8', stdio: 'pipe' }
-    );
+    const outputs = [];
+    for (const suite of suites) {
+      execFileSync(
+        zigExe,
+        [
+          'cc',
+          ...commonFlags,
+          '-DREWORKD_TARGET_HOST=1',
+          `-I${REWORKD_INCLUDE}`,
+          `-I${HAL_INCLUDE}`,
+          suite.src,
+          ...objs,
+          '-o',
+          suite.exe
+        ],
+        { encoding: 'utf8', stdio: 'pipe' }
+      );
 
-    assert.equal(fs.existsSync(exePath), true, 'Host test binary must exist');
-    const output = execFileSync(exePath, [], { encoding: 'utf8' });
-    assert.match(output, /REWORKD firmware C11 host emulation suite PASSED \(9\/9 suites\)/);
-    return output.trim();
+      assert.equal(fs.existsSync(suite.exe), true, `${suite.name} test binary must exist`);
+      const output = execFileSync(suite.exe, [], { encoding: 'utf8' });
+      assert.match(output, suite.pattern);
+      outputs.push(output.trim());
+    }
+    return outputs;
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -174,13 +196,17 @@ function runArmAbiCheck(zigExe) {
 
 function main() {
   assert.equal(fs.existsSync(TEST_C_FILE), true, 'tests/test_reworkd_host.c must exist');
+  assert.equal(fs.existsSync(TEST_UNIT_C_FILE), true, 'tests/test_mk2_menu_unit.c must exist');
+  assert.equal(fs.existsSync(TEST_FUZZ_C_FILE), true, 'tests/test_mk2_menu_fuzz.c must exist');
   const zigExe = resolveZigExecutable();
   const zigVersion = execFileSync(zigExe, ['version'], { encoding: 'utf8' }).trim();
 
-  const hostOutput = runHostSuite(zigExe);
+  const hostOutputs = runHostSuite(zigExe);
   runArmAbiCheck(zigExe);
 
-  console.log(`[PASS] ${hostOutput}`);
+  for (const line of hostOutputs) {
+    console.log(`[PASS] ${line}`);
+  }
   console.log(`[PASS] ARM Cortex-M3 Thumb-2 SRAM ABI check (exact 116 B, zig ${zigVersion})`);
 }
 

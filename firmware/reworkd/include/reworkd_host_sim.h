@@ -63,11 +63,14 @@ typedef struct reworkd_sim_ctx {
     uint16_t              vco_event_count;
     reworkd_sim_eg_ev_t   eg_events[REWORKD_SIM_MAX_EVENTS];
     uint16_t              eg_event_count;
+    uint8_t               stock_btn_log[32];
+    uint8_t               stock_btn_log_n;
 } reworkd_sim_ctx_t;
 
 void                  reworkd_sim_init(reworkd_sim_ctx_t *ctx, uint8_t base_channel);
 void                  reworkd_sim_bind(reworkd_sim_ctx_t *ctx);
 void                  reworkd_sim_clear_events(reworkd_sim_ctx_t *ctx);
+void                  reworkd_sim_clear_stock_btn_log(reworkd_sim_ctx_t *ctx);
 reworkd_sram_t       *reworkd_sim_get_sram(void);
 
 void                  reworkd_sim_midi_cc(uint8_t rx_ch, uint8_t cc, uint8_t val);

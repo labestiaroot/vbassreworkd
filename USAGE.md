@@ -2,9 +2,9 @@
 
 > [!CAUTION]
 > **BETA / WIP (`Live Hardware Beta`) — NO WARRANTY — FLASH AT YOUR OWN RISK.**
-> FSK flashing, boot, Global Menu `Steps 1..16`, the 16-key touch strip (with anti-stuck & `STEP REC` hardening), the Arpeggiator (`Latch-on-Play`, `Arp-Rec-16`), and touch `Poly3` have been **verified live on a physical Korg Volca Bass**. The **Live Mk2 Menu Pro (`Double-Tap FUNC`)** — including Staged Draft, Bar-End Apply, `STEP MODE` Live Switch (`1.5 s`), Dual `FUNC`, 3-Way `MEMORY`, and Per-Memory `M1..M8` Save — is **Emulator-Verified (`9/9` Unicorn ARM Cortex-M3 + `9/9` C11) and Ready for Live Hardware Test**. **External MIDI DIN IN / OUT has still NOT been tested on physical hardware (`UNTESTED LIVE`)** — all MIDI-only CCs, `Multi-3Ch`, and MIDI clock sync are verified in C11 simulation and ARM Cortex-M3 emulation only. Read [`DISCLAIMER.md`](./DISCLAIMER.md) before flashing.
+> FSK flashing, boot, Global Menu `Steps 1..16`, the 16-key touch strip (with anti-stuck & `STEP REC` hardening), the Arpeggiator (`Latch-on-Play`, `Arp-Rec-16`), and touch `Poly3` have been **verified live on a physical Korg Volca Bass**. The **Live Mk2 Menu Pro (`Double-Tap FUNC`)** — including Staged Draft, Bar-End Apply (with reopen-pending commit & sustained-note preservation), `STEP MODE` Live Switch (`1.5 s` resetting debounce), Dual `FUNC` (plus clean `FUNC + PLAY/REC` exit), `MEMORY` (`rLd ` entry-state reload, `----` disabled on `1..8`, `I M1..M8` sound-only import), and Per-Memory `M1..M8` Save — is **Emulator-Verified (`10/10` Unicorn ARM Cortex-M3 + `31` C11 Host Suites + Fuzz + `99/99` Mutants Killed) and Ready for Live Hardware Test**. **External MIDI DIN IN / OUT has still NOT been tested on physical hardware (`UNTESTED LIVE`)** — all MIDI-only CCs, `Multi-3Ch`, and MIDI clock sync are verified in C11 simulation and ARM Cortex-M3 emulation only. Read [`DISCLAIMER.md`](./DISCLAIMER.md) before flashing.
 
-`REWORKD v2.0` ("**Volca Bass mk2**") follows a **single rolling `v2.0` (`2.00`) version policy**. Every new feature starts disabled (`0`) in the extended Global Menu (`FUNC + Power`) so your Volca Bass behaves like stock `v1.02` until you enable the modes you want.
+`REWORKD v2.0` ("**Volca Bass mk2**") follows a **single rolling `v2.0` (`2.00`) version policy**: assets are replaced in-place under the same `v2.0` tag as fixes land. **Always verify your `.wav` SHA-256 against the release `SHA256SUMS.txt` before flashing**—two downloads of the same tag on different dates may differ. Every new feature starts disabled (`0`) in the extended Global Menu (`FUNC + Power`) so your Volca Bass behaves like stock `v1.02` until you enable the modes you want.
 
 ---
 
@@ -23,7 +23,7 @@ Just flashed `REWORKD v2.0`? Try these three live-verified workflows right on th
 1. In normal Play mode, **double-tap `FUNC`** — the `FUNC` LED blinks and the display reads **`Mh2 `** (no reboot or MIDI needed!).
 2. **Hold Pad `4`** or **Pad `5`** for **`0.3 s`** to **peek** its current value on the 7-segment display without changing anything, then lift your finger.
 3. **Short-tap** (`< 0.3 s`) **Pad `1`** until it shows **`ArP1`** (Arpeggiator On) and **Pad `5`** until it shows **`Ltc1`** (Latch On). Your live groove keeps playing untouched while edits sit safely in your **staged draft** (`mk2_draft`).
-4. Want to audition while tweaking? Press **`STEP MODE`** (`LIon`) so edits auto-commit at **Bar-End** after `1.5 s` of idle time—or press **`REC`** to save straight into your active Memory slot (`M1..M8` — e.g. **`S M1`**) at Bar-End and exit, or press **`PLAY`** (**`LIVE`**) to apply at Bar-End in RAM just for this jam.
+4. Want to audition while tweaking? Press **`STEP MODE`** (`LIon`) so edits queue a **Bar-End Apply** after `1.5 s` without touching anything (each edit resets the `1.5 s` timer, and structural changes only cut notes when voice topology changes)—or press **`REC`** to save straight into your active Memory slot (`M1..M8` — e.g. **`S M1`**) at Bar-End and exit, or press **`PLAY`** (**`LIVE`**) to apply at Bar-End in RAM just for this jam.
 5. Press **`PLAY`** (or clock via `SYNC IN`) and play a 2- or 3-note chord on the touch strip—**Latch-on-Play** keeps grooving in sync and auto-flushes as soon as you stop **`PLAY`**.
 
 ### 3. Record a 16-Step Arp Riff in One Take (`Arp-Rec-16`) *(Verified Live)*
@@ -46,27 +46,30 @@ Adjust any `REWORKD` mk2 parameter live on the panel without rebooting, stopping
 - **Hold-to-Peek (`>= 0.3 s` / `300 ms`) vs. Tap-to-Cycle (`< 0.3 s`):** Press and hold any pad **`1–15`** for `0.3 s` to inspect its current staged value on the 7-segment display **without changing it**. Short-tap (`< 0.3 s`) to cycle to the next option and view the new 7-segment code immediately.
 - **Pad `16` (`----`):** Explicitly **reserved for future VCO Polyrhythm / Polymeter** (`----` on both tap and hold; Step LED 16 remains off; zero mutation to audio or draft).
 
-### 2. Bar-End Apply (`synth[0x0C]` Wrap vs. Immediate When Stopped)
+### 2. Bar-End Apply (`synth[0x0C]` Wrap vs. Immediate When Stopped) & Reopen Safety
 - **While Sequencer Is Playing (`PLAY == 1`):** Any commit triggered by **`PLAY`** (`LIVE`), **`REC`** (`S M1..S M8`), or **`STEP MODE`** Live Apply waits cleanly for the current 16-step bar boundary (`synth[0x0C]` step wrap, crossing from Step 16 back to Step 1). This prevents mid-bar voice resets or arpeggiator glitches during live sets.
 - **While Sequencer Is Stopped (`PLAY == 0`):** Changes commit **immediately** with zero wait.
+- **Reopening With Pending Changes:** If you exited with **`PLAY`** or **`REC`** while playing and reopen the Mk2 Menu (`Double-Tap FUNC`) *before* the pattern ends, `REWORKD` applies/saves the pending changes first (nothing is lost) and only then starts the new menu session—so `Undo` in the new session starts from that applied state.
+- **Sustained-Note Preservation:** When applying changes, held notes are only released if **voice structure** changes (`Voice Mode`, `Chord` / `EG Trigger`, `Arp Enable`, VCO waveforms, VCO mute, or VCO octaves). Tweaking `Arp Gate`, `Swing`, `Arp Division`, `LFO 2.0`, `Analog Drift`, or `Velocity` does **not** cut sustained notes.
 
-### 3. `STEP MODE` Live Apply Switch (`LIon` / `LIoF` + `1.5 s` Debounce)
+### 3. `STEP MODE` Live Apply Switch (`LIon` / `LIoF` + `1.5 s` Resetting Debounce)
 - Press **`STEP MODE`** inside the Mk2 Menu Pro to toggle **Live Apply**:
-  - **`LIon`** (`STEP MODE` LED **ON**): Enables live auditioning while **staying inside** the Mk2 Menu. Every pad tap (or settings import `I M1..8`) resets a **`1.5 s` (`~1,504 ms`)** debounce timer. Once you pause editing for `1.5 s`, the staged draft automatically schedules a **Bar-End Apply** (or applies immediately if stopped), so you can dial in multi-tap changes (e.g., `Chord` -> `MAJ7` + `LFO`) and hear them lock in cleanly on the next bar!
-  - **`LIoF`** (`STEP MODE` LED **OFF**): Returns to manual staged-only editing (changes wait until you press `PLAY` or `REC`).
+  - **`LIon`** (`STEP MODE` LED **ON**): Enables live auditioning while **staying inside** the Mk2 Menu. Every new edit (pad tap or `I M1..M8` import) **resets** a **`1.5 s` (`~1,504 ms`)** idle timer; the change is queued only after `1.5 s` without touching anything, and applies at the end of the current pattern (or immediately if stopped).
+  - **`LIoF`** (`STEP MODE` LED **OFF**): Returns to manual staged-only editing (new edits wait until you press `PLAY` or `REC`). **Important:** turning `STEP MODE` off (`LIoF`) does **not** cancel a change that was already queued—it still fires at the next pattern wrap.
 - Your `LIVE_APPLY` toggle preference (`LIon`/`LIoF`) persists across menu sessions in SRAM until changed or powered off.
 
-### 4. Dual `FUNC`: Stock Shortcuts In-Menu vs. Literal `Undo`
+### 4. Dual `FUNC`: Stock Shortcuts In-Menu, Literal `Undo` & Clean `FUNC + PLAY/REC` Exit
 - **Hold `FUNC` + Tap Pad `1..16` (Stock Passthrough):** Hold **`FUNC`** and tap any pad while inside Mk2 Menu Pro—for example **`FUNC + 11`** (`SUSTAIN ON/OFF`) or **`FUNC + 4..6`** (`VCO WAVE`)—to trigger normal Volca Bass stock `FUNC` combinations **without exiting** the Mk2 Menu and without disturbing your staged draft. Releasing `FUNC` restores the Mk2 Menu LEDs and `FUNC` blink.
 - **Clean Tap `FUNC` (`Undo`):** Press and release **`FUNC`** cleanly (without pressing any pad) to execute a **Literal Undo**—restoring the exact pre-menu RAM snapshot captured when you entered, **even if `STEP MODE` (`LIon`) already live-applied changes**—and exit the menu (`Undo`).
+- **Held `FUNC` + `PLAY` / `REC` Exit Fix:** Exiting the menu with **`PLAY`** or **`REC`** while **`FUNC`** is still held cleanly suppresses any orphan `FUNC` release in stock firmware—so tapping `FUNC` immediately afterward will not accidentally reopen the Mk2 Menu.
 
-### 5. 3-Way `MEMORY` Control (All Stay Open in Menu)
+### 5. `MEMORY` Control (All Stay Open in Menu)
 
 | Gesture | 7-Segment | Action Inside Mk2 Menu Pro |
 | :--- | :---: | :--- |
-| **Clean Tap `MEMORY`** | **`rLd `** | Reloads `mk2_draft` from the active Memory slot (`M1..M8`, or Global defaults if empty), discarding unapplied draft tweaks while **staying inside** the menu. |
-| **Hold `MEMORY` + Pad `1..8`** | **`M 1 `** .. **`M 8 `** | **Full Pattern + Sound Load:** Loads Memory slot `1..8` (notes, motion, and Mk2 settings) into both the live synth and `mk2_draft`, while **staying inside** the menu. |
-| **Hold `MEMORY` + Pad `9..16`** | **`I M1`** .. **`I M8`** | **Import Sound Settings Only:** Imports *only* the `0xE0..0xEF` Mk2 sound block from Memory `1..8` (`Pad 9 -> M1` .. `Pad 16 -> M8`) into `mk2_draft` **while keeping your current pattern's notes and motion sequence intact**, and **stays inside** the menu. *(If `LIon` is active, schedules the `1.5 s` -> Bar-End Apply automatically.)* |
+| **Clean Tap `MEMORY`** | **`rLd `** | Reloads `mk2_draft` back to the **live state that was sounding when you opened the menu** (does *not* reload saved Flash memory), discarding unapplied draft tweaks while **staying inside** the menu. |
+| **Hold `MEMORY` + Pad `1..8`** | **`----`** | **Disabled inside Mk2 Menu Pro:** Displays `----` and changes nothing (neither sound, notes, nor active memory) so `FUNC` (`Undo`) stays 100% literal. *(To switch pattern slots outside the menu, exit first.)* |
+| **Hold `MEMORY` + Pad `9..16`** | **`I M1`** .. **`I M8`** | **Import Sound Settings Only:** Imports *only* the `0xE0..0xEF` Mk2 sound block from Memory `1..8` (`Pad 9 -> M1` .. `Pad 16 -> M8`) into `mk2_draft` **while keeping your current pattern's notes and motion sequence intact**, and **stays inside** the menu. *(If `LIon` is active, resets the `1.5 s` debounce -> Bar-End Apply automatically.)* |
 
 ### 6. Confirming Edits: `PLAY` (`LIVE`) vs. `REC` (`S M1..S M8`)
 
@@ -97,7 +100,7 @@ Adjust any `REWORKD` mk2 parameter live on the panel without rebooting, stopping
 | **16** | **Reserved** | `----` | **Reserved for future VCO Polyrhythm / Polymeter** |
 
 ### Per-Memory `M1..M8` Persistence
-- **Automatic Save & Recall:** Saving a pattern via **`FUNC + MEMORY + 1..8`** (or pressing **`REC`** inside the Live Mk2 Menu Pro) stores your `16`-byte Mk2 settings block at `0xE0..0xEF` inside that Memory slot (`M1..M8`), while keeping `0xF0..0xFB` (`12 B`) reserved intact for future VCO Polyrhythm/Polymeter. Recalling a pattern with **`MEMORY + 1..8`** (either normally or via `HOLD MEMORY + Pad 1..8` inside Mk2 Menu Pro, or MIDI `Program Change 0..7`) automatically restores that slot's Mk2 settings.
+- **Automatic Save & Recall:** Saving a pattern via **`FUNC + MEMORY + 1..8`** (or pressing **`REC`** inside the Live Mk2 Menu Pro) stores your `16`-byte Mk2 settings block at `0xE0..0xEF` inside that Memory slot (`M1..M8`), while keeping `0xF0..0xFB` (`12 B`) reserved intact for future VCO Polyrhythm/Polymeter. Recalling a pattern normally with **`MEMORY + 1..8`** (outside the Mk2 Menu, or via MIDI `Program Change 0..7`) automatically restores that slot's Mk2 settings.
 - **Clean Global Fallback:** Any stock or previously saved slot without a valid `'M','2'` + XOR checksum block falls back cleanly to your **Global Menu (`FUNC + Power`)** defaults.
 
 ---

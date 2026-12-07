@@ -112,6 +112,8 @@ static REWORKD_MK2_SEC uint8_t reworkd_clamp7_u8(uint8_t v) {
 
 REWORKD_MK2_SEC uint8_t reworkd_mem_unpack_bytes(const uint8_t in16[16]) {
     reworkd_sram_t *s = reworkd_sram_ptr();
+    uint8_t chg;
+    uint8_t nv;
     uint8_t div;
     uint8_t gate;
     uint8_t lfo_cfg;
@@ -121,9 +123,14 @@ REWORKD_MK2_SEC uint8_t reworkd_mem_unpack_bytes(const uint8_t in16[16]) {
         return 0u;
     }
 
-    s->voice_mode = (in16[2] <= (uint8_t)VB_VOICE_MULTI_3CH) ? in16[2] : (uint8_t)VB_VOICE_UNISON;
-    s->voice_cursor = (uint8_t)((s->voice_cursor & REWORKD_VC_CURSOR_MASK) |
-                                (in16[3] & (REWORKD_VC_CHORD_MASK | REWORKD_VC_TRIG_MULTI_BIT)));
+    nv = (in16[2] <= (uint8_t)VB_VOICE_MULTI_3CH) ? in16[2] : (uint8_t)VB_VOICE_UNISON;
+    chg = (uint8_t)(s->voice_mode ^ nv);
+    s->voice_mode = nv;
+    nv = (uint8_t)((s->voice_cursor & REWORKD_VC_CURSOR_MASK) |
+                   (in16[3] & (REWORKD_VC_CHORD_MASK | REWORKD_VC_TRIG_MULTI_BIT)));
+    chg |= (uint8_t)(s->voice_cursor ^ nv);
+    s->voice_cursor = nv;
+    chg |= (uint8_t)((s->arp_cfg ^ in16[4]) & REWORKD_ARP_CFG_ENABLE);
     s->arp_cfg = in16[4];
     div = (uint8_t)(in16[5] & REWORKD_ARP_DIV_MASK);
     s->arp_div = (uint8_t)((s->arp_div & (uint8_t)(~REWORKD_ARP_DIV_MASK)) |
@@ -145,14 +152,19 @@ REWORKD_MK2_SEC uint8_t reworkd_mem_unpack_bytes(const uint8_t in16[16]) {
     s->lfo_amp_depth = reworkd_clamp7_u8(in16[10]);
     reworkd_ext_set_drift(s, reworkd_clamp7_u8(in16[11]));
     s->vel_cfg = in16[12];
+    chg |= (uint8_t)(s->vco_wave_mask ^ (in16[13] & 0x0Fu));
     s->vco_wave_mask = (uint8_t)(in16[13] & 0x0Fu);
+    chg |= (uint8_t)(s->vco_mute_mask ^ ((in16[13] >> 4u) & 0x07u));
     s->vco_mute_mask = (uint8_t)((in16[13] >> 4u) & 0x07u);
     s->ext_status = ((in16[13] & 0x80u) != 0u)
                     ? (s->ext_status | REWORKD_EXT_VEL_EN_BIT)
                     : (s->ext_status & ~REWORKD_EXT_VEL_EN_BIT);
+    chg |= (uint8_t)((uint8_t)s->vco_oct_packed ^ in16[14]);
     s->vco_oct_packed = (int8_t)in16[14];
 
-    reworkd_voice_flush_all();
+    if (chg != 0u) {
+        reworkd_voice_flush_all();
+    }
 
     if ((s->vco_wave_mask & 0x08u) != 0u) {
         reworkd_plat_set_vco_waves((uint8_t)(s->vco_wave_mask & 0x07u));
@@ -375,7 +387,7 @@ static REWORKD_MK2_SEC uint8_t reworkd_mk2_ctz16(uint16_t mask) {
 #endif
 }
 
-static REWORKD_MK2_SEC REWORKD_NOINLINE void reworkd_mk2_load_draft_from_slot(reworkd_sram_t *s, uint8_t slot_0_7) {
+static REWORKD_MK2_SEC void reworkd_mk2_load_draft_from_slot(reworkd_sram_t *s, uint8_t slot_0_7) {
     const uint8_t *slot_ptr = reworkd_plat_get_ram_bank_slot_ptr((uint8_t)(slot_0_7 & 0x07u));
     if (slot_ptr != NULL &&
         slot_ptr[0xE0u] == 0x4Du &&
@@ -410,7 +422,8 @@ static REWORKD_MK2_SEC REWORKD_NOINLINE void reworkd_mk2_commit_draft(reworkd_sr
 
 static REWORKD_MK2_SEC REWORKD_NOINLINE void reworkd_mk2_mark_live_dirty(reworkd_sram_t *s) {
     if ((s->mk2_flags2 & REWORKD_MK2_F2_LIVE_APPLY) != 0u) {
-        s->mk2_flags2 |= REWORKD_MK2_F2_LIVE_DIRTY;
+        s->mk2_flags2 = (uint8_t)((s->mk2_flags2 & (uint8_t)(~REWORKD_MK2_F2_PEND_BAR_APPLY)) |
+                                  REWORKD_MK2_F2_LIVE_DIRTY);
         s->mk2_live_t16ms = reworkd_plat_now_16ms();
     }
 }
@@ -430,11 +443,11 @@ static REWORKD_MK2_SEC REWORKD_NOINLINE void reworkd_mk2_show_pad(uint8_t pad_0_
 }
 
 static REWORKD_MK2_SEC REWORKD_NOINLINE void reworkd_mk2_fmt_slot(char c0, uint8_t slot, char out5[5]) {
-    char d = (char)('1' + (slot & 0x07u));
+    char d = (char)('1' + slot);
     out5[0] = c0;
     out5[1] = ' ';
-    out5[2] = (c0 == 'M') ? d : 'M';
-    out5[3] = (c0 == 'M') ? ' ' : d;
+    out5[2] = 'M';
+    out5[3] = d;
     out5[4] = '\0';
 }
 
@@ -448,10 +461,17 @@ static REWORKD_MK2_SEC REWORKD_NOINLINE void reworkd_mk2_arm_panel_leds(const re
     reworkd_plat_set_step_mode_led((uint8_t)(s->mk2_flags2 & REWORKD_MK2_F2_LIVE_APPLY));
 }
 
+_Static_assert((REWORKD_MK2_F2_FUNC_PASS << 1) == REWORKD_MK2_F2_FUNC_MENU_HELD &&
+               (REWORKD_MK2_F2_FUNC_MENU_HELD >> 4) == REWORKD_MK2_SWALLOW_FUNC_REL,
+               "exit_msg swallow derivation relies on flag bit layout");
+
 static REWORKD_MK2_SEC REWORKD_NOINLINE void reworkd_mk2_exit_msg(uint16_t touch_mask, const char *msg4, uint8_t keep_flags2_mask) {
     reworkd_sram_t *s = reworkd_sram_ptr();
     reworkd_plat_display_7seg4(msg4);
-    s->mk2_flags &= REWORKD_MK2_SWALLOW_FUNC_REL;
+    /* Stock never saw the FUNC press (MENU_HELD && !PASS): swallow its release. */
+    s->mk2_flags = (uint8_t)((s->mk2_flags |
+                              ((s->mk2_flags2 & (uint8_t)~(s->mk2_flags2 << 1)) >> 4)) &
+                             REWORKD_MK2_SWALLOW_FUNC_REL);
     s->mk2_flags2 &= keep_flags2_mask;
     s->mk2_held_pad = REWORKD_MK2_PAD_NONE;
     reworkd_plat_set_func_led_blink(0u);
@@ -555,20 +575,17 @@ static REWORKD_MK2_SEC uint8_t reworkd_mk2_handle_touch_ex(uint16_t touch_mask, 
         if (single_new != 0u) {
             uint8_t k = reworkd_mk2_ctz16(touch_mask);
             if (mem != 0u) {
-                char msg[5];
                 s->mk2_flags2 |= REWORKD_MK2_F2_MEM_COMBO;
                 if (k < 8u) {
-                    reworkd_plat_load_memory_slot(k);
-                    reworkd_mem_pack_bytes(s->mk2_draft);
-                    s->mk2_flags2 &= (uint8_t)(~REWORKD_MK2_F2_LIVE_DIRTY);
-                    reworkd_mk2_fmt_slot('M', k, msg);
+                    reworkd_mk2_show_pad(15u, 0u);
                 } else {
+                    char msg[5];
                     uint8_t imp_slot = (uint8_t)(k - 8u);
                     reworkd_mk2_load_draft_from_slot(s, imp_slot);
                     reworkd_mk2_mark_live_dirty(s);
                     reworkd_mk2_fmt_slot('I', imp_slot, msg);
+                    reworkd_mk2_show(msg);
                 }
-                reworkd_mk2_show(msg);
             } else {
                 reworkd_mk2_reset_held(s);
                 s->mk2_held_pad = k;
@@ -615,9 +632,9 @@ REWORKD_MK2_SEC uint8_t reworkd_mk2_handle_button(uint32_t btn_idx, uint32_t pre
     if ((s->mk2_flags & REWORKD_MK2_MENU_OPEN) != 0u) {
         if (pressed == 0u) {
             if (btn_idx == 7u && (s->mk2_flags2 & REWORKD_MK2_F2_FUNC_MENU_HELD) != 0u) {
-                s->mk2_flags2 &= (uint8_t)(~REWORKD_MK2_F2_FUNC_MENU_HELD);
-                if ((s->mk2_flags2 & REWORKD_MK2_F2_FUNC_PASS) != 0u) {
-                    s->mk2_flags2 &= (uint8_t)(~REWORKD_MK2_F2_FUNC_PASS);
+                uint8_t was_pass = (uint8_t)(s->mk2_flags2 & REWORKD_MK2_F2_FUNC_PASS);
+                s->mk2_flags2 &= (uint8_t)(~(REWORKD_MK2_F2_FUNC_MENU_HELD | REWORKD_MK2_F2_FUNC_PASS));
+                if (was_pass != 0u) {
                     reworkd_plat_stock_button(7u, 0u);
                     reworkd_mk2_arm_panel_leds(s);
                     reworkd_plat_set_step_leds(reworkd_mk2_led_mask());
@@ -631,8 +648,7 @@ REWORKD_MK2_SEC uint8_t reworkd_mk2_handle_button(uint32_t btn_idx, uint32_t pre
                 if ((s->mk2_flags2 & REWORKD_MK2_F2_MEM_COMBO) != 0u) {
                     s->mk2_flags2 &= (uint8_t)(~REWORKD_MK2_F2_MEM_COMBO);
                 } else {
-                    reworkd_mk2_load_draft_from_slot(s, reworkd_plat_get_active_mem_slot());
-                    reworkd_mk2_reset_held(s);
+                    reworkd_plat_copy_raw(s->mk2_draft, s->mk2_undo_snap, 16u);
                     reworkd_mk2_show("rLd ");
                 }
             }
@@ -692,6 +708,9 @@ REWORKD_MK2_SEC uint8_t reworkd_mk2_handle_button(uint32_t btn_idx, uint32_t pre
         uint8_t in_win = ((uint8_t)(now - s->mk2_func_t4ms) <= REWORKD_MK2_DBL_TAP_4MS) ? 1u : 0u;
         if (pressed != 0u) {
             if ((s->mk2_flags & REWORKD_MK2_FUNC_ARMED) != 0u && in_win != 0u) {
+                if ((s->mk2_flags2 & REWORKD_MK2_F2_PEND_BAR_APPLY) != 0u) {
+                    reworkd_mk2_commit_draft(s);
+                }
                 s->mk2_flags = (uint8_t)(REWORKD_MK2_MENU_OPEN | REWORKD_MK2_SWALLOW_FUNC_REL);
                 s->mk2_flags2 &= REWORKD_MK2_F2_LIVE_APPLY;
                 s->mk2_held_pad = REWORKD_MK2_PAD_NONE;

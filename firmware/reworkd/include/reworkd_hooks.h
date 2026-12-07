@@ -78,7 +78,6 @@ void     reworkd_plat_set_func_led_blink(uint8_t enable);
 void     reworkd_plat_set_step_mode_led(uint8_t on);
 void     reworkd_plat_set_step_leds(uint16_t mask16);
 void     reworkd_plat_restore_panel_leds(void);
-void     reworkd_plat_load_memory_slot(uint8_t slot_0_7);
 
 #ifdef REWORKD_TARGET_TMPM330
 #define REWORKD_STOCK_FN(addr, type) ((type)((addr) | 1u))
