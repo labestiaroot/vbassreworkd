@@ -442,6 +442,37 @@ function applyMutant(origText, mutant) {
   return mutated;
 }
 
+function supportsSanitizers(compiler, tmpDir) {
+  const probeC = path.join(tmpDir, 'san_probe.c');
+  const probeBin = path.join(tmpDir, `san_probe${process.platform === 'win32' ? '.exe' : ''}`);
+  fs.writeFileSync(
+    probeC,
+    [
+      '#if !defined(__SANITIZE_ADDRESS__)',
+      '#  if defined(__has_feature)',
+      '#    if !__has_feature(address_sanitizer)',
+      '#      error "ASan not active"',
+      '#    endif',
+      '#  else',
+      '#    error "ASan not active"',
+      '#  endif',
+      '#endif',
+      'int main(void) { return 0; }'
+    ].join('\n') + '\n',
+    'utf8'
+  );
+  try {
+    runCc(compiler, ['-O1', '-g', '-fsanitize=address,undefined', '-fno-sanitize-recover=all', probeC, '-o', probeBin]);
+    const res = runSuiteBin(probeBin);
+    return res.ok;
+  } catch {
+    return false;
+  } finally {
+    fs.rmSync(probeC, { force: true });
+    fs.rmSync(probeBin, { force: true });
+  }
+}
+
 function main() {
   assert.equal(MUTANTS.length, 108, `Expected 108 non-equivalent mutants, got ${MUTANTS.length}`);
   const compiler = resolveCompiler();
@@ -482,6 +513,11 @@ function main() {
       applyMutant(origSources[mut.file], mut);
     }
 
+    const useSanitizers = supportsSanitizers(compiler, tmpDir);
+    const optFlags = useSanitizers
+      ? ['-O1', '-g', '-fsanitize=address,undefined', '-fno-sanitize-recover=all']
+      : ['-O2'];
+
     const cflags = [
       '-std=c11',
       '-Wall',
@@ -489,7 +525,7 @@ function main() {
       '-Werror',
       '-pedantic',
       '-Wvla',
-      '-O2',
+      ...optFlags,
       '-DREWORKD_TARGET_HOST=1',
       `-I${rwIncDir}`,
       `-I${halIncDir}`
@@ -502,7 +538,7 @@ function main() {
     const halObjs = [];
     for (const src of halSources) {
       const obj = path.join(objDir, `hal_${path.basename(src, '.c')}.o`);
-      runCc(compiler, ['-std=c11', '-Wall', '-Wextra', '-Werror', '-pedantic', '-Wvla', '-O2', `-I${halIncDir}`, '-c', src, '-o', obj]);
+      runCc(compiler, ['-std=c11', '-Wall', '-Wextra', '-Werror', '-pedantic', '-Wvla', ...optFlags, `-I${halIncDir}`, '-c', src, '-o', obj]);
       halObjs.push(obj);
     }
 
@@ -618,6 +654,7 @@ function main() {
     const elapsedMs = Date.now() - startTime;
     const summary = {
       ok: killed === MUTANTS.length && survived.length === 0 && compileErrors.length === 0,
+      sanitizersEnabled: useSanitizers,
       totalNonEquivalent: MUTANTS.length,
       killed,
       survived,

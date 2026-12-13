@@ -231,6 +231,8 @@ jobs:
           EOF
 
       - name: Mutation Testing Gate (108/108 non-equivalent mutants killed)
+        env:
+          CC: gcc
         run: node tests/run-mutation-check.mjs
 
   cleanroom-and-optional-unicorn:
