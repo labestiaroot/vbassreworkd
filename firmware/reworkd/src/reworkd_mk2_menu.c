@@ -467,7 +467,6 @@ _Static_assert((REWORKD_MK2_F2_FUNC_PASS << 1) == REWORKD_MK2_F2_FUNC_MENU_HELD 
 
 static REWORKD_MK2_SEC REWORKD_NOINLINE void reworkd_mk2_exit_msg(uint16_t touch_mask, const char *msg4, uint8_t keep_flags2_mask) {
     reworkd_sram_t *s = reworkd_sram_ptr();
-    reworkd_plat_display_7seg4(msg4);
     /* Stock never saw the FUNC press (MENU_HELD && !PASS): swallow its release. */
     s->mk2_flags = (uint8_t)((s->mk2_flags |
                               ((s->mk2_flags2 & (uint8_t)~(s->mk2_flags2 << 1)) >> 4)) &
@@ -476,6 +475,7 @@ static REWORKD_MK2_SEC REWORKD_NOINLINE void reworkd_mk2_exit_msg(uint16_t touch
     s->mk2_held_pad = REWORKD_MK2_PAD_NONE;
     reworkd_plat_set_func_led_blink(0u);
     reworkd_plat_restore_panel_leds();
+    reworkd_plat_display_7seg4_timed(msg4);
     if (touch_mask != 0u) {
         s->glob_pending |= REWORKD_PEND_TOUCH_LOCKOUT;
     }

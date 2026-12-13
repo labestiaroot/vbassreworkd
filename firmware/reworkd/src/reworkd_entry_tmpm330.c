@@ -32,16 +32,19 @@ typedef void     (*fn_v_u16_u8_t)(uint16_t, uint8_t);
 #define STOCK_FUN_00004314   STOCK_FN(0x00004314u, fn_v_u32_u32_t)
 #define STOCK_FUN_000044D8   STOCK_FN(0x000044D8u, fn_v_u32_t)
 #define STOCK_FUN_00004728   STOCK_FN(0x00004728u, fn_v_v_t)
-#define STOCK_FUN_000048C4   STOCK_FN(0x000048C4u, fn_v_v_t)
+#define STOCK_FUN_00004BF0   STOCK_FN(0x00004BF0u, fn_v_v_t)
 #define STOCK_FUN_00004D10   STOCK_FN(0x00004D10u, fn_u32_u32_u32_u32_t)
-#define STOCK_FUN_000053F8   STOCK_FN(0x000053F8u, fn_v_u32_t)
+#define STOCK_FUN_00005408   STOCK_FN(0x00005408u, fn_v_u32_t)
 #define STOCK_FUN_00005594   STOCK_FN(0x00005594u, fn_v_v_t)
+#define STOCK_FUN_000057CC   STOCK_FN(0x000057CCu, fn_v_v_t)
+#define STOCK_FUN_00005930   STOCK_FN(0x00005930u, fn_v_v_t)
 #define STOCK_FUN_00006230   STOCK_FN(0x00006230u, fn_v_v_t)
 #define STOCK_FUN_00007080   STOCK_FN(0x00007080u, fn_v_u32_t)
 #define STOCK_FUN_00007230   STOCK_FN(0x00007230u, fn_v_v_t)
 #define STOCK_FUN_000074A8   STOCK_FN(0x000074A8u, fn_u32_v_t)
 #define STOCK_FUN_000074B4   STOCK_FN(0x000074B4u, fn_v_u32_t)
 #define STOCK_FUN_00007534   STOCK_FN(0x00007534u, fn_v_u32_t)
+#define STOCK_FUN_00007858   STOCK_FN(0x00007858u, fn_v_u32_t)
 #define STOCK_FUN_00007AC8   STOCK_FN(0x00007AC8u, fn_v_u32_u32_t)
 #define STOCK_FUN_00007D58   STOCK_FN(0x00007D58u, fn_v_u16_u8_t)
 #define STOCK_FUN_0000A068   STOCK_FN(0x0000A068u, fn_v_p_cp_u32_t)
@@ -87,12 +90,34 @@ REWORKD_TEXT_SEC void reworkd_plat_glob_write_flags(uint16_t flags) {
     STOCK_FUN_000074B4((uint32_t)flags);
 }
 
+static REWORKD_WRAP_SEC void reworkd_plat_restore_rec_led(const volatile uint8_t *synth,
+                                                          const volatile uint8_t *ui) {
+    uint8_t ui_mode = ui[0x0Fu];
+    uint8_t ui_blink = ui[0x12u];
+    uint8_t rec_armed = synth[0x60u];
+    uint8_t playing = synth[0x64u];
+    STOCK_FUN_000017FC(0u, 0x23u, (rec_armed != 0u && (playing != 0u || ui_mode == 0x27u)) ? 1u : 0u);
+    STOCK_FUN_000017FC(2u, 0x23u, (rec_armed != 0u && playing == 0u && ui_mode != 0x27u) ? 1u : 0u);
+    STOCK_FUN_000017FC(3u, 0x23u, ((ui_blink & 0x08u) != 0u) ? 1u : 0u);
+}
+
 REWORKD_TEXT_SEC void reworkd_plat_flash_commit_all(void) {
+    uint8_t slot0_bak[REWORKD_PATTERN_SIZE_BYTES];
+    STOCK_FUN_0000A068(slot0_bak, (const void *)REWORKD_RAM_PATTERN_BANK_ADDR,
+                       REWORKD_PATTERN_SIZE_BYTES);
     STOCK_FUN_00007534(0u);
+    STOCK_FUN_0000A068((void *)REWORKD_RAM_PATTERN_BANK_ADDR, slot0_bak,
+                       REWORKD_PATTERN_SIZE_BYTES);
+    reworkd_plat_restore_rec_led((volatile const uint8_t *)REWORKD_RAM_SYNTH_STATE_ADDR,
+                                 (volatile const uint8_t *)REWORKD_RAM_TOUCH_STATE_ADDR);
 }
 
 REWORKD_WRAP_SEC void reworkd_plat_display_7seg4(const char *str4) {
     STOCK_FUN_00001054(str4, 0u, 4u);
+}
+
+REWORKD_WRAP_SEC void reworkd_plat_display_7seg4_timed(const char *str4) {
+    STOCK_FUN_00001054(str4, 0xFFFFFC18u, 4u);
 }
 
 REWORKD_WRAP_SEC void reworkd_plat_reset_apo(void) {
@@ -225,8 +250,32 @@ REWORKD_TEXT_SEC void reworkd_plat_seq_transport(uint8_t cmd) {
 }
 
 REWORKD_TEXT_SEC void reworkd_plat_restore_panel_leds(void) {
-    STOCK_FUN_000048C4();
-    STOCK_FUN_000053F8(0u);
+    volatile uint8_t *synth = (volatile uint8_t *)REWORKD_RAM_SYNTH_STATE_ADDR;
+    volatile const uint8_t *ui = (volatile const uint8_t *)REWORKD_RAM_TOUCH_STATE_ADDR;
+    uint8_t ui_mode = ui[0x0Fu];
+    uint8_t ui_shift = ui[0x0Eu];
+    uint8_t ui_blink = ui[0x12u];
+    uint8_t saved_disp = synth[0x5Eu];
+
+    STOCK_FUN_000017FC(3u, 0x27u, 0u);
+    STOCK_FUN_000017FC(0u, 0x21u, ((ui_shift & 0x02u) != 0u) ? 1u : 0u);
+    STOCK_FUN_000017FC(3u, 0x21u, ((ui_blink & 0x02u) != 0u) ? 1u : 0u);
+    reworkd_plat_restore_rec_led(synth, ui);
+    STOCK_FUN_00001848(2u, 0u, 0u); /* Clear slow-blink step layer (led_words[4]) */
+
+    synth[0x7Au] = 0u;
+    synth[0x7Bu] = 0u;
+    if (saved_disp <= 1u || saved_disp == 0x27u) {
+        STOCK_FUN_00004BF0();
+    } else {
+        synth[0x5Eu] = 0xFFu;
+        STOCK_FUN_00005408((uint32_t)saved_disp);
+    }
+    STOCK_FUN_000057CC();
+    if ((ui_shift & 0x80u) != 0u) {
+        STOCK_FUN_00005930();
+    }
+    STOCK_FUN_00007858((uint32_t)ui_mode); /* Restore 7-seg permanent slot 0 */
 }
 
 /* ------------------------------------------------------------------------- */

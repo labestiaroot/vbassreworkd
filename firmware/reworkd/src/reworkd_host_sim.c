@@ -136,6 +136,10 @@ void reworkd_plat_display_7seg4(const char *str4) {
     }
 }
 
+void reworkd_plat_display_7seg4_timed(const char *str4) {
+    reworkd_plat_display_7seg4(str4);
+}
+
 void reworkd_plat_reset_apo(void) {
     if (g_sim_ctx != NULL) {
         g_sim_ctx->apo_reset_count += 1u;

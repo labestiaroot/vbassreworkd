@@ -4,9 +4,10 @@ ARM Cortex-M3 (Toshiba TMPM330) Binary Emulator Test Suite using Unicorn Engine.
 
 Loads the compiled and patched firmware binary `build/volca_bass_reworkd.bin`
 (65,536 B) into an emulated Cortex-M3 (`UC_ARCH_ARM`, `UC_MODE_THUMB | UC_MODE_MCLASS`)
-and executes real Thumb-2 machine instructions byte-for-byte across 10 scenarios
-(T-EMU-01..T-EMU-10) to verify hooks, 18 trampolines, registers, stack headroom,
-SRAM/Flash protection, Live Mk2 Menu, per-memory 0xE0..0xEF, and O(1) DSP ISR latency.
+and executes real Thumb-2 machine instructions byte-for-byte across 11 scenarios
+(T-EMU-01..T-EMU-11) to verify hooks, 18 trampolines, registers, stack headroom,
+SRAM/Flash protection, Live Mk2 Menu, per-memory 0xE0..0xEF, O(1) DSP ISR latency,
+and real-silicon post-exit LEDs, 7-segment display, Step Mode, and Flash 0x7534 integrity.
 """
 
 from __future__ import annotations
@@ -197,9 +198,12 @@ class Tmpm330Emulator:
         # Initialize stock synth state defaults needed by stock routines
         # synth[0xA0..0xA3] = 0xFFFFFFFF (empty LIFO stack)
         self.write_u32(RAM_SYNTH_STATE + 0xA0, 0xFFFFFFFF)
-        # synth[0x7F] = 0xFF (no active step note)
+        # synth[0x7F] = 0xFF (no active step note), synth[0x5C] = 0xFF (no secondary mem slot)
         self.write_u8(RAM_SYNTH_STATE + 0x7F, 0xFF)
+        self.write_u8(RAM_SYNTH_STATE + 0x5C, 0xFF)
         self.write_u8(RAM_SYNTH_STATE + 0x12, 100)
+        # Boot init FUN_00000e20(1) enables timed 7-seg overlays (0x20000218 + 0x41 = 1)
+        self.write_u8(0x20000218 + 0x41, 1)
         # Default UART TX enable guards
         self.write_u8(RAM_MIDI_TX_EN, 1)
         self.write_u8(RAM_UART_PARSER + 0x26, 1)
@@ -354,6 +358,10 @@ class Tmpm330Emulator:
         return False  # Abort emulation with UC_ERR_WRITE_PROT
 
     def _on_overlay_sram_write(self, uc: Uc, access: int, address: int, size: int, value: int, user_data: Any) -> None:
+        pc = uc.reg_read(UC_ARM_REG_PC) & ~1
+        if 0x0000A4C4 <= pc <= 0x0000A4DC:
+            # Legitimate stock FUN_0000a4c4() copying ROM 0x0200..0x03FF Flash programmer overlay.
+            return
         self.sram_overlay_writes.append((address, size, value))
 
     def _on_wdt_write(self, uc: Uc, access: int, address: int, size: int, value: int, user_data: Any) -> None:
@@ -440,30 +448,27 @@ class Tmpm330Emulator:
             self._record_callee("FUN_00000e2e", 0x0E2E, port=port, pin=pin, val=val)
             self._simulate_bx_lr()
 
-        # FUN_00001054(str4_ptr, pos, len)
-        def h_1054() -> None:
+        # FUN_00001054(str4_ptr, duration, dot_idx) -> REAL v1.02 Thumb-2 (0x1054 -> 0x0FE4 -> 0x0DBC)
+        def trace_1054() -> None:
             ptr = self.uc.reg_read(UC_ARM_REG_R0)
             r1 = self.uc.reg_read(UC_ARM_REG_R1)
             r2 = self.uc.reg_read(UC_ARM_REG_R2)
-            text = self.read_cstr(ptr, 8)
-            self._record_callee("FUN_00001054", 0x1054, str4=text, ptr=ptr, pos=r1, len=r2)
-            self._simulate_bx_lr()
+            text = self.read_cstr(ptr, 4)
+            self._record_callee("FUN_00001054", 0x1054, str4=text, ptr=ptr, duration=r1, dot_idx=r2)
 
-        # FUN_000017fc(a0, led_id, enable)
-        def h_17fc() -> None:
+        # FUN_000017fc(a0, led_id, enable) -> REAL v1.02 Thumb-2 (updates LED RAM + 0x15E4)
+        def trace_17fc() -> None:
             a0 = self.uc.reg_read(UC_ARM_REG_R0)
             led_id = self.uc.reg_read(UC_ARM_REG_R1)
             enable = self.uc.reg_read(UC_ARM_REG_R2)
             self._record_callee("FUN_000017fc", 0x17FC, a0=a0, led_id=led_id, enable=enable)
-            self._simulate_bx_lr()
 
-        # FUN_00001848(a0, a1, mask16)
-        def h_1848() -> None:
+        # FUN_00001848(a0, a1, mask16) -> REAL v1.02 Thumb-2 (updates LED RAM + 0x15E4)
+        def trace_1848() -> None:
             a0 = self.uc.reg_read(UC_ARM_REG_R0)
             a1 = self.uc.reg_read(UC_ARM_REG_R1)
             mask = self.uc.reg_read(UC_ARM_REG_R2) & 0xFFFF
             self._record_callee("FUN_00001848", 0x1848, a0=a0, a1=a1, mask16=mask)
-            self._simulate_bx_lr()
 
         # FUN_00001bcc(byte)
         def h_1bcc() -> None:
@@ -495,11 +500,14 @@ class Tmpm330Emulator:
             self.uc.reg_write(UC_ARM_REG_R0, 1)
             self._simulate_bx_lr()
 
-        # FUN_000053f8(touch_mask)
-        def h_53f8() -> None:
+        # FUN_000048c4() -> REAL v1.02 Thumb-2
+        def trace_48c4() -> None:
+            self._record_callee("FUN_000048c4", 0x48C4)
+
+        # FUN_000053f8(touch_mask) -> REAL v1.02 Thumb-2 (writes synth[0x7A] + 0x4BF0)
+        def trace_53f8() -> None:
             mask = self.uc.reg_read(UC_ARM_REG_R0) & 0xFFFF
             self._record_callee("FUN_000053f8", 0x53F8, touch_mask=mask)
-            self._simulate_bx_lr()
 
         # FUN_00007080(wave_mask_3b)
         def h_7080() -> None:
@@ -524,10 +532,30 @@ class Tmpm330Emulator:
             self._record_callee("FUN_000074b4", 0x74B4, flags=flags)
             self._simulate_bx_lr()
 
-        # FUN_00007534(arg)
-        def h_7534() -> None:
+        # FUN_00007534(arg) -> REAL v1.02 Thumb-2 (0x7534 + 0x6680 + 0xA4C4; Flash controller leaves 0xA4DE/0xA4E2 stubbed)
+        def trace_7534() -> None:
             arg = self.uc.reg_read(UC_ARM_REG_R0)
             self._record_callee("FUN_00007534", 0x7534, arg=arg)
+
+        # Flash erase MMIO leaf thunk_EXT_FUN_20000000 @ 0x0000A4DE
+        def h_a4de() -> None:
+            addr = self.uc.reg_read(UC_ARM_REG_R0)
+            assert addr == USER_FLASH_BASE, f"FUN_0000a4de unexpected erase addr={addr:#010x}"
+            self.uc.mem_write(USER_FLASH_BASE, b"\xff" * USER_FLASH_SIZE)
+            self._record_callee("FUN_0000a4de", 0xA4DE, addr=addr)
+            self._simulate_bx_lr()
+
+        # Flash program MMIO leaf thunk_EXT_FUN_20000004 @ 0x0000A4E2
+        def h_a4e2() -> None:
+            dst = self.uc.reg_read(UC_ARM_REG_R0)
+            src = self.uc.reg_read(UC_ARM_REG_R1)
+            size = self.uc.reg_read(UC_ARM_REG_R2)
+            assert USER_FLASH_BASE <= dst and dst + size <= USER_FLASH_BASE + USER_FLASH_SIZE, (
+                f"FUN_0000a4e2 out-of-range dst={dst:#010x} size={size}"
+            )
+            data = bytes(self.uc.mem_read(src, size))
+            self.uc.mem_write(dst, data)
+            self._record_callee("FUN_0000a4e2", 0xA4E2, dst=dst, src=src, size=size)
             self._simulate_bx_lr()
 
         # FUN_00002fb4() -> start sequencer playback
@@ -549,11 +577,9 @@ class Tmpm330Emulator:
             self.uc.reg_write(UC_ARM_REG_CPSR, cpsr | 0x20)
             self.uc.reg_write(UC_ARM_REG_PC, 0x0000B844 | 1)
 
-        # FUN_00006230() -> toggle REC armed flag
-        def h_6230() -> None:
-            self.write_u8(RAM_SYNTH_STATE + 0x60, self.read_u8(RAM_SYNTH_STATE + 0x60) ^ 1)
+        # FUN_00006230() -> REAL v1.02 Thumb-2 (toggles synth[0x60] + calls 0x17FC)
+        def trace_6230() -> None:
             self._record_callee("FUN_00006230", 0x6230)
-            self._simulate_bx_lr()
 
         # FUN_00007ac8(btn_idx, pressed) -> REAL v1.02 Thumb-2 execution.
         # Observer only: no _simulate_bx_lr(), so the stock state machine at 0x7AC8,
@@ -574,11 +600,7 @@ class Tmpm330Emulator:
         self.stock_callees = {
             0x00000670: h_0670,
             0x000009C4: h_09c4,
-            0x00000DBC: make_void_stub(0x0DBC, "FUN_00000dbc"),
             0x00000E2E: h_0e2e,
-            0x00001054: h_1054,
-            0x000017FC: h_17fc,
-            0x00001848: h_1848,
             0x00001BCC: h_1bcc,
             0x000024EC: make_void_stub(0x24EC, "FUN_000024ec"),
             0x00002FB4: h_2fb4,
@@ -588,22 +610,27 @@ class Tmpm330Emulator:
             0x00004314: h_4314,
             0x000044D8: h_44d8,
             0x00004728: make_void_stub(0x4728, "FUN_00004728"),
-            0x000048C4: make_void_stub(0x48C4, "FUN_000048c4"),
             0x00004D10: h_4d10,
-            0x000053F8: h_53f8,
             0x00005594: make_void_stub(0x5594, "FUN_00005594"),
             0x00006094: h_6094,
-            0x00006230: h_6230,
             0x00007080: h_7080,
             0x00007230: make_void_stub(0x7230, "FUN_00007230"),
             0x000074A8: h_74a8,
             0x000074B4: h_74b4,
-            0x00007534: h_7534,
             0x00007D58: h_7d58,
+            0x0000A4DE: h_a4de,
+            0x0000A4E2: h_a4e2,
         }
 
         # Pass-through observers run REAL stock code (checked before stock_callees).
         self.passthrough_tracers = {
+            0x00001054: trace_1054,
+            0x000017FC: trace_17fc,
+            0x00001848: trace_1848,
+            0x000048C4: trace_48c4,
+            0x000053F8: trace_53f8,
+            0x00006230: trace_6230,
+            0x00007534: trace_7534,
             0x00007AC8: trace_7ac8,
         }
 
@@ -1671,7 +1698,9 @@ def test_emu_09_mk2_menu_and_per_memory_save(emu: Tmpm330Emulator) -> Dict[str, 
     assert len(emu.events_named("FUN_00007534")) == 0, "REC committed flash while seq_playing == 1"
     assert [e["str4"] for e in emu.events_named("FUN_00001054")] == ["S M2"]
     rec_func_off = [e for e in emu.events_named("FUN_000017fc") if e["a0"] == 3 and e["led_id"] == 0x27]
-    assert len(rec_func_off) == 1 and rec_func_off[0]["enable"] == 0, "FUNC blink not disabled on REC exit"
+    assert len(rec_func_off) >= 1 and all(e["enable"] == 0 for e in rec_func_off), (
+        f"FUNC blink not disabled on REC exit: {rec_func_off}"
+    )
 
     # Step 5 -> 15: still deferred
     emu.write_u8(RAM_SYNTH_STATE + 0x0C, 15)
@@ -2298,6 +2327,181 @@ def test_emu_10_mk2_menu_pro_bad_paths(emu: Tmpm330Emulator) -> Dict[str, Any]:
     return {"subScenarios": len(results), "results": results}
 
 
+def test_emu_11_real_silicon_post_exit_leds_7seg_flash(emu: Tmpm330Emulator) -> Dict[str, Any]:
+    """Real-Silicon (Thumb-2) post-exit LEDs, 7-Seg timed overlay, Step Mode LED, and Flash 0x7534 integrity."""
+    results: List[Dict[str, Any]] = []
+    failures: List[str] = []
+
+    def run(name: str, fn: Callable[[], None]) -> None:
+        try:
+            fn()
+            results.append({"scenario": name, "status": "PASS"})
+        except Exception as exc:  # noqa: BLE001 - collected and re-raised below with full evidence
+            results.append({"scenario": name, "status": "FAIL", "error": f"{type(exc).__name__}: {exc}"})
+            failures.append(f"{name}: {type(exc).__name__}: {exc}")
+
+    def b1_no_stuck_mem_slot_blink() -> None:
+        sub_errs: List[str] = []
+        for exit_label, exit_btn in (("FUNC_Undo", 7), ("PLAY_LIVE", 2)):
+            rig = Mk2Rig(emu, playing=0, step=0, slot=1)
+            emu.write_u8(RAM_SYNTH_STATE + 0x5E, 0x00)
+            emu.write_u32(0x20000370, 0)
+            rig.open_menu()
+            rig.tap_pad(7)
+            rig.button(exit_btn, 0x80 if exit_btn == 7 else 1)
+            rig.button(exit_btn, 0)
+            assert (rig.sram()["mk2_flags"] & 0x01) == 0, f"{exit_label} did not exit menu"
+            blink_word = emu.read_u32(0x20000370)
+            if blink_word != 0:
+                sub_errs.append(f"mode=0x00/{exit_label}: led_words[4](0x20000370)={blink_word:#010x} != 0")
+
+        for exit_label, exit_btn in (("FUNC_Undo", 7), ("PLAY_LIVE", 2)):
+            rig = Mk2Rig(emu, playing=0, step=0, slot=1)
+            emu.write_u16(RAM_ACTIVE_PAT + 0x10, 0x0F0F)
+            emu.write_u32(0x20000370, 0)
+            rig.open_menu()
+            rig.tap_pad(7)
+            emu.write_u8(RAM_SYNTH_STATE + 0x5E, 0x15)
+            rig.button(exit_btn, 0x80 if exit_btn == 7 else 1)
+            rig.button(exit_btn, 0)
+            assert (rig.sram()["mk2_flags"] & 0x01) == 0, f"step_mode/{exit_label} did not exit menu"
+            blink_word = emu.read_u32(0x20000370)
+            step_word = emu.read_u32(0x20000360) & 0xFFFF
+            if blink_word != 0:
+                sub_errs.append(f"mode=0x15/{exit_label}: led_words[4](0x20000370)={blink_word:#010x} != 0")
+            if step_word == 0x00FF:
+                sub_errs.append(f"mode=0x15/{exit_label}: led_words[0](0x20000360) stuck at 0x00FF")
+
+        if sub_errs:
+            raise AssertionError("; ".join(sub_errs))
+
+    run("B1_no_stuck_mem_slot_blink", b1_no_stuck_mem_slot_blink)
+
+    def b2_flash_7534_preserves_slot0_and_rec_led() -> None:
+        rig = Mk2Rig(emu, playing=0, step=0, slot=1)
+        pat0_seed = b"SE" + bytes(((0x11 + i * 7) & 0xFF) for i in range(254))
+        emu.uc.mem_write(RAM_PATTERN_BANK, pat0_seed)
+        # Ensure FUN_00007534 sees sVar7 != 0 (glob_dirty = 1: saved flags != cached flags).
+        emu.write_u16(RAM_GLOB_CACHE + 0x18, emu.read_u16(RAM_GLOB_CACHE + 0x14) ^ 0x0001)
+        emu.write_u8(RAM_SYNTH_STATE + 0x60, 0)  # rec_armed = 0
+        emu.write_u8(RAM_SYNTH_STATE + 0x64, 0)  # playing = 0
+        rig.open_menu()
+        rig.tap_pad(7)
+        emu.clear_trace()
+        rig.button(3, 1)
+        rig.button(3, 0)
+        rig.poll()
+        assert len(emu.events_named("FUN_00007534")) >= 1, "FUN_00007534 did not execute after REC exit + poll()"
+
+        sub_errs: List[str] = []
+        slot0_after = bytes(emu.uc.mem_read(RAM_PATTERN_BANK, 256))
+        if slot0_after != pat0_seed:
+            diff_cnt = sum(1 for a, b in zip(pat0_seed, slot0_after) if a != b)
+            sub_errs.append(
+                f"ram_patterns[0](0x200012B4) clobbered ({diff_cnt}/256 B changed, head={slot0_after[:12].hex()})"
+            )
+        rec_led_bit = (emu.read_u32(0x20000364) >> 3) & 1
+        if rec_led_bit != 0:
+            sub_errs.append(f"REC steady LED bit ((0x20000364>>3)&1)={rec_led_bit} != 0")
+        if sub_errs:
+            raise AssertionError("; ".join(sub_errs))
+
+    run("B2_flash_7534_preserves_slot0_and_rec_led", b2_flash_7534_preserves_slot0_and_rec_led)
+
+    def b3_step_mode_led_restored_on_exit() -> None:
+        sub_errs: List[str] = []
+        # (a) ui[0x0E] = 0x02 (STEP MODE active) -> after menu open + FUNC exit, LED 0x21 must be 1
+        rig_a = Mk2Rig(emu, playing=0, step=0, slot=1)
+        emu.write_u8(RAM_TOUCH_STATE + 0x0E, 0x02)
+        emu.call_fn(0x000017FC, (0, 0x21, 1))
+        rig_a.open_menu()
+        rig_a.button(7, 0x80)
+        rig_a.button(7, 0)
+        led_a = (emu.read_u32(0x20000364) >> 1) & 1
+        if led_a != 1:
+            sub_errs.append(f"(a) ui[0x0E]=0x02 after FUNC exit: STEP MODE LED bit={led_a} != 1")
+
+        # (b) ui[0x0E] = 0x00 + toggle LIVE_APPLY ON (btn 1) + FUNC exit -> LED 0x21 must be 0
+        rig_b = Mk2Rig(emu, playing=0, step=0, slot=1)
+        emu.write_u8(RAM_TOUCH_STATE + 0x0E, 0x00)
+        rig_b.open_menu()
+        rig_b.button(1, 1)
+        rig_b.button(1, 0)
+        rig_b.button(7, 0x80)
+        rig_b.button(7, 0)
+        led_b = (emu.read_u32(0x20000364) >> 1) & 1
+        if led_b != 0:
+            sub_errs.append(f"(b) ui[0x0E]=0x00 after LIVE_APPLY ON + FUNC exit: STEP MODE LED bit={led_b} != 0")
+
+        if sub_errs:
+            raise AssertionError("; ".join(sub_errs))
+
+    run("B3_step_mode_led_restored_on_exit", b3_step_mode_led_restored_on_exit)
+
+    def b4_exit_7seg_timed_overlay_not_permanent() -> None:
+        sub_errs: List[str] = []
+        for exit_label, exit_btn in (("FUNC_Undo", 7), ("PLAY_LIVE", 2)):
+            rig = Mk2Rig(emu, playing=0, step=0, slot=1)
+            emu.write_u8(RAM_TOUCH_STATE + 0x0F, 0x00)
+            emu.call_fn(0x00007858, (0,))
+            expected_off_slot0 = [emu.read_u8(0x20000228 + k * 4) for k in range(8)]
+            assert any(b != 0 for b in expected_off_slot0), "FUN_00007858(0) produced all-zero 7-seg slot 0"
+
+            rig.open_menu()
+            rig.tap_pad(7)
+            rig.button(exit_btn, 0x80 if exit_btn == 7 else 1)
+            rig.button(exit_btn, 0)
+            actual_slot0 = [emu.read_u8(0x20000228 + k * 4) for k in range(8)]
+            overlay_timer = emu.read_u32(0x20000218 + 0x3C)
+            if actual_slot0 != expected_off_slot0:
+                sub_errs.append(
+                    f"{exit_label}: slot0(0x20000228)={actual_slot0} != expected OFF={expected_off_slot0}"
+                )
+            if overlay_timer == 0:
+                sub_errs.append(f"{exit_label}: timed overlay timer(0x20000254)==0 (permanent write)")
+
+        if sub_errs:
+            raise AssertionError("; ".join(sub_errs))
+
+    run("B4_exit_7seg_timed_overlay_not_permanent", b4_exit_7seg_timed_overlay_not_permanent)
+
+    def b5_poly3_touch_mode_flags_2_vs_midi_3() -> None:
+        emu.reset_sram()
+        emu.seed_glob_record(flags=0x0061, midi_ch=0)
+        emu.call_fn(0x00003AE8, (0, 80, 0))   # arp == 0
+        emu.call_fn(0x00003AE8, (0, 14, 30))  # voice_mode == 1 (Poly3)
+        s = emu.read_reworkd_sram()
+        assert s["voice_mode"] == 1 and (s["arp_cfg"] & 0x01) == 0, f"unexpected Poly3/Arp state: {s}"
+        emu.write_u8(RAM_TOUCH_STATE + 0x0F, 0x00)
+        emu.write_u16(RAM_TOUCH_STATE + 0x14, 0x0000)
+        emu.write_u8(RAM_SYNTH_STATE + 0x85, 2)
+
+        emu.clear_trace()
+        sp_b, sp_a = emu.run_range(0x00001A51, 0x00001A54, regs={UC_ARM_REG_R0: 0x0001, UC_ARM_REG_R1: 0})
+        assert sp_a == sp_b, "B5 touch Poly3 SP mismatch"
+        touch_d10 = emu.events_named("FUN_00004d10")
+        assert len(touch_d10) == 1 and touch_d10[0]["mode_flags"] == 2, (
+            f"Touch Poly3 expected mode_flags==2, got {touch_d10}"
+        )
+
+        # Release touch key, then trigger MIDI Note On via 0x3BFA -> mode_flags == 3
+        sp_b, sp_a = emu.run_range(0x00001A51, 0x00001A54, regs={UC_ARM_REG_R0: 0x0000, UC_ARM_REG_R1: 0})
+        assert sp_a == sp_b
+        emu.clear_trace()
+        _, sp_b, sp_a = emu.call_fn(0x00003BFA, (0, 60, 100))
+        assert sp_a == sp_b, "B5 MIDI Poly3 SP mismatch"
+        midi_d10 = emu.events_named("FUN_00004d10")
+        assert len(midi_d10) == 1 and midi_d10[0]["mode_flags"] == 3, (
+            f"MIDI Poly3 expected mode_flags==3, got {midi_d10}"
+        )
+
+    run("B5_poly3_touch_mode_flags_2_vs_midi_3", b5_poly3_touch_mode_flags_2_vs_midi_3)
+
+    if failures:
+        raise AssertionError("T-EMU-11 sub-scenario failures: " + " | ".join(failures))
+    return {"subScenarios": len(results), "results": results}
+
+
 def run_all(bin_path: Path = DEFAULT_FW_BIN_PATH) -> Dict[str, Any]:
     if not bin_path.exists():
         raise FileNotFoundError(f"Firmware binary not found: {bin_path}")
@@ -2319,6 +2523,7 @@ def run_all(bin_path: Path = DEFAULT_FW_BIN_PATH) -> Dict[str, Any]:
         ("T-EMU-08", "Hardware Flash/SRAM/Stack Protection", test_emu_08_hardware_protection),
         ("T-EMU-09", "Mk2 Menu, 18 Trampolines & Per-Memory 0xE0..0xEF", test_emu_09_mk2_menu_and_per_memory_save),
         ("T-EMU-10", "Mk2 Menu Pro bad paths (reopen pending, MEMORY rework, import, FUNC held, Undo)", test_emu_10_mk2_menu_pro_bad_paths),
+        ("T-EMU-11", "Real-Silicon Post-Exit LEDs, 7-Seg, Step Mode & Flash 0x7534 Integrity", test_emu_11_real_silicon_post_exit_leds_7seg_flash),
     ]
 
     results: List[Dict[str, Any]] = []

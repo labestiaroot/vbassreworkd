@@ -71,9 +71,10 @@ REWORKD_ARP_SEC REWORKD_NOINLINE void reworkd_arp_set_enable(uint8_t enable) {
 }
 
 static REWORKD_ARP_SEC REWORKD_NOINLINE void reworkd_trigger_vco_slot(reworkd_sram_t *s, uint8_t slot,
-                                                                      uint8_t note, int16_t drift_q8) {
+                                                                      uint8_t note, int16_t drift_q8,
+                                                                      uint8_t mode_flags) {
     s->vco_notes[slot] = note;
-    reworkd_plat_trigger_vco_note_q8(slot, reworkd_note_to_vco_q8(slot, note, drift_q8), 3u);
+    reworkd_plat_trigger_vco_note_q8(slot, reworkd_note_to_vco_q8(slot, note, drift_q8), mode_flags);
 }
 
 static REWORKD_ARP_SEC uint8_t reworkd_clamp_note_i32(int32_t note) {
@@ -224,14 +225,15 @@ static REWORKD_ARP_SEC uint8_t reworkd_arp_pick_note(reworkd_sram_t *s, uint8_t 
     return reworkd_clamp_note_i32((int32_t)base_note + ((int32_t)oct_idx * 12));
 }
 
-static REWORKD_ARP_SEC uint8_t reworkd_trigger_vcos_notes(reworkd_sram_t *s, const uint8_t notes[3]) {
+static REWORKD_ARP_SEC uint8_t reworkd_trigger_vcos_notes(reworkd_sram_t *s, const uint8_t notes[3],
+                                                          uint8_t mode_flags) {
     int16_t drift_q8[3];
     uint8_t trig_mask = 0u;
     uint8_t i;
     reworkd_voice_compute_drift_q8(drift_q8);
     for (i = 0u; i < 3u; ++i) {
         if ((s->vco_mute_mask & (1u << i)) == 0u) {
-            reworkd_trigger_vco_slot(s, i, notes[i], drift_q8[i]);
+            reworkd_trigger_vco_slot(s, i, notes[i], drift_q8[i], mode_flags);
             trig_mask |= (uint8_t)(1u << i);
         } else {
             s->vco_notes[i] = REWORKD_NOTE_NONE;
@@ -287,7 +289,7 @@ static REWORKD_ARP_SEC void reworkd_arp_fire_step(reworkd_sram_t *s) {
     }
 
     if (reworkd_voice_note_on(base_ch, note, vel) == 0u) {
-        uint8_t trig_mask = reworkd_trigger_vcos_notes(s, s->vco_notes);
+        uint8_t trig_mask = reworkd_trigger_vcos_notes(s, s->vco_notes, 3u);
         if (trig_mask != 0u) {
             reworkd_plat_eg_note_on(trig_mask, vel);
         }
@@ -670,7 +672,8 @@ static REWORKD_ARP_SEC uint8_t reworkd_pick_poly3_slot(reworkd_sram_t *s, uint8_
     return 0u;
 }
 
-REWORKD_ARP_SEC uint8_t reworkd_voice_note_on(uint8_t rx_ch, uint8_t note, uint8_t vel) {
+static REWORKD_ARP_SEC uint8_t reworkd_voice_note_on_ex(uint8_t rx_ch, uint8_t note, uint8_t vel,
+                                                        uint8_t mode_flags) {
     reworkd_sram_t *s = reworkd_sram_ptr();
     uint8_t base_ch = reworkd_plat_get_base_channel();
     uint8_t is_multi = (s->voice_mode == (uint8_t)VB_VOICE_MULTI_3CH) ? 1u : 0u;
@@ -719,12 +722,12 @@ REWORKD_ARP_SEC uint8_t reworkd_voice_note_on(uint8_t rx_ch, uint8_t note, uint8
             slot = reworkd_advance_voice_cursor(s, reworkd_wrap3((uint8_t)(s->voice_cursor & REWORKD_VC_CURSOR_MASK)));
         }
         if ((s->vco_mute_mask & (1u << slot)) == 0u) {
-            reworkd_trigger_vco_slot(s, slot, note, drift_q8[slot]);
+            reworkd_trigger_vco_slot(s, slot, note, drift_q8[slot], mode_flags);
             trig_mask = (uint8_t)(1u << slot);
         }
     } else {
         reworkd_voice_compute_chord_notes(note, s->vco_notes);
-        trig_mask = reworkd_trigger_vcos_notes(s, s->vco_notes);
+        trig_mask = reworkd_trigger_vcos_notes(s, s->vco_notes, mode_flags);
     }
 
     if (trig_mask != 0u) {
@@ -735,6 +738,10 @@ REWORKD_ARP_SEC uint8_t reworkd_voice_note_on(uint8_t rx_ch, uint8_t note, uint8
         }
     }
     return 1u;
+}
+
+REWORKD_ARP_SEC uint8_t reworkd_voice_note_on(uint8_t rx_ch, uint8_t note, uint8_t vel) {
+    return reworkd_voice_note_on_ex(rx_ch, note, vel, 3u);
 }
 
 REWORKD_ARP_SEC uint8_t reworkd_voice_note_off(uint8_t rx_ch, uint8_t note) {
@@ -832,7 +839,7 @@ static REWORKD_ARP_SEC void reworkd_touch_emit_mask(uint16_t mask, uint8_t oct, 
             if (arp_on != 0u) {
                 reworkd_arp_note_on(note, vel);
             } else {
-                (void)reworkd_voice_note_on(base_ch, note, vel);
+                (void)reworkd_voice_note_on_ex(base_ch, note, vel, 2u);
             }
         }
     }

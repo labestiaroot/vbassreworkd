@@ -63,6 +63,7 @@ uint16_t reworkd_plat_glob_read_flags(void);
 void     reworkd_plat_glob_write_flags(uint16_t flags);
 void     reworkd_plat_flash_commit_all(void);
 void     reworkd_plat_display_7seg4(const char *str4);
+void     reworkd_plat_display_7seg4_timed(const char *str4);
 void     reworkd_plat_reset_apo(void);
 void     reworkd_plat_all_notes_off(void);
 void     reworkd_plat_set_vco_waves(uint8_t wave_mask_3b);

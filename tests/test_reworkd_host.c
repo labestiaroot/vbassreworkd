@@ -74,6 +74,9 @@ static void test_stress_zero_stuck_notes_and_voice_modes(void) {
     assert(reworkd_sim_midi_note_on(0u, 60u, 100u) == 1u);
     assert(s->vco_notes[0] == 48u && s->vco_notes[1] == 55u && s->vco_notes[2] == 60u);
     assert(ctx.vco_event_count == 3u);
+    assert(ctx.vco_events[0].mode_flags == 3u &&
+           ctx.vco_events[1].mode_flags == 3u &&
+           ctx.vco_events[2].mode_flags == 3u);
     /* Single-Trigger: only first note fires EG while voices stay active */
     assert(ctx.eg_event_count == 1u);
     assert(ctx.eg_events[0].is_on == 1u);
@@ -549,7 +552,9 @@ static void test_arpeggiator_full_engine(void) {
     reworkd_sim_midi_cc(0u, REWORKD_CC_ARP_ENABLE, 0u);
     reworkd_sim_midi_cc(0u, REWORKD_CC_VOICE_MODE, 30u); /* VB_VOICE_POLY3 */
     assert(s->voice_mode == (uint8_t)VB_VOICE_POLY3);
+    clear_all_events(&ctx);
     assert(reworkd_sim_touch_update(0x0001u) == 1u);
+    assert(ctx.vco_event_count == 1u && ctx.vco_events[0].mode_flags == 2u);
     assert(reworkd_sim_touch_update(0x0011u) == 1u);
     assert(reworkd_sim_touch_update(0x0091u) == 1u);
     assert(s->vco_notes[0] == 45u && s->vco_notes[1] == 49u && s->vco_notes[2] == 52u);
