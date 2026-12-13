@@ -354,6 +354,13 @@ void reworkd_plat_stock_touch(uint16_t touch_mask, uint8_t extra) {
 
 void reworkd_plat_stock_button(uint32_t btn_idx, uint32_t pressed) {
     if (g_sim_ctx != NULL) {
+        if (btn_idx == 7u) {
+            if (pressed != 0u && g_sim_ctx->ui_mode == 0x00u) {
+                g_sim_ctx->ui_mode = 0x13u;
+            } else if (pressed == 0u && g_sim_ctx->ui_mode == 0x13u) {
+                g_sim_ctx->ui_mode = 0x00u;
+            }
+        }
         g_sim_ctx->stock_button_count += 1u;
         if (g_sim_ctx->stock_btn_log_n < 32u) {
             g_sim_ctx->stock_btn_log[g_sim_ctx->stock_btn_log_n] =

@@ -191,7 +191,7 @@ static uint32_t pick_button(void) {
 }
 
 static uint8_t pick_advance(void) {
-    static const uint8_t special[10] = { 1u, 5u, 15u, 74u, 75u, 88u, 89u, 100u, 200u, 255u };
+    static const uint8_t special[10] = { 1u, 5u, 15u, 74u, 75u, 110u, 111u, 120u, 200u, 255u };
     if (rnd_below(3u) == 0u) {
         return (uint8_t)rnd();
     }
@@ -395,13 +395,14 @@ static uint64_t run_fuzz(fuzz_cov_t *cov, uint32_t *events_out) {
             g_cur_kind = kind;
 
             if (kind < 12u) { /* double-tap FUNC macro (opens the menu when the window matches) */
-                static const uint8_t gaps[6] = { 5u, 15u, 60u, 87u, 88u, 89u };
-                uint8_t gap = (rnd_below(3u) == 0u) ? (uint8_t)(1u + rnd_below(120u)) : gaps[rnd_below(6u)];
+                static const uint8_t gaps[6] = { 5u, 15u, 60u, 109u, 110u, 111u };
+                uint8_t gap = (rnd_below(3u) == 0u) ? (uint8_t)(1u + rnd_below(140u)) : gaps[rnd_below(6u)];
+                uint32_t press_bit = (rnd_below(2u) == 0u) ? 0x80u : 1u;
                 reworkd_sim_advance_4ms(ctx, (uint8_t)(rnd_below(2u) == 0u ? 100u : 0u));
-                (void)reworkd_sim_button(7u, 1u);
+                (void)reworkd_sim_button(7u, press_bit);
                 (void)reworkd_sim_button(7u, 0u);
                 reworkd_sim_advance_4ms(ctx, gap);
-                (void)reworkd_sim_button(7u, 1u);
+                (void)reworkd_sim_button(7u, press_bit);
                 (void)reworkd_sim_button(7u, 0u);
             } else if (kind < 36u) { /* arbitrary panel button */
                 (void)reworkd_sim_button(pick_button(), rnd_below(4u) == 0u ? rnd() : (rnd() & 1u));

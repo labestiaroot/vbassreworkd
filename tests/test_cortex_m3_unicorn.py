@@ -186,6 +186,7 @@ class Tmpm330Emulator:
         self.watch_addrs: Dict[int, List[Dict[str, int]]] = {}
         self.callee_events: List[Dict[str, Any]] = []
         self.stock_callees: Dict[int, Callable[[], None]] = {}
+        self.passthrough_tracers: Dict[int, Callable[[], None]] = {}
         self.allow_stock_pass_once: Set[int] = set()
 
         self._install_hooks()
@@ -393,6 +394,11 @@ class Tmpm330Emulator:
                 "lr": uc.reg_read(UC_ARM_REG_LR),
             })
 
+        if address in self.passthrough_tracers:
+            # Observer-only: record the call and let the real stock Thumb-2 execute.
+            self.passthrough_tracers[address]()
+            return
+
         if address in self.stock_callees:
             if address in self.allow_stock_pass_once:
                 self.allow_stock_pass_once.remove(address)
@@ -549,16 +555,14 @@ class Tmpm330Emulator:
             self._record_callee("FUN_00006230", 0x6230)
             self._simulate_bx_lr()
 
-        # FUN_00007ac8(btn_idx, pressed)
-        def h_7ac8() -> None:
+        # FUN_00007ac8(btn_idx, pressed) -> REAL v1.02 Thumb-2 execution.
+        # Observer only: no _simulate_bx_lr(), so the stock state machine at 0x7AC8,
+        # 0x7A4C, 0x78CC(0x13), 0x7734(0x13), 0x791C(0x13) runs byte-for-byte and
+        # drives RAM_TOUCH_STATE + 0x0F (ui_mode) itself.
+        def trace_7ac8() -> None:
             btn_idx = self.uc.reg_read(UC_ARM_REG_R0)
             pressed = self.uc.reg_read(UC_ARM_REG_R1)
             self._record_callee("FUN_00007ac8", 0x7AC8, btn_idx=btn_idx, pressed=pressed)
-            if btn_idx == 2 and pressed != 0:
-                self.write_u8(RAM_SYNTH_STATE + 0x64, self.read_u8(RAM_SYNTH_STATE + 0x64) ^ 1)
-            elif btn_idx == 3 and pressed != 0:
-                self.write_u8(RAM_SYNTH_STATE + 0x60, self.read_u8(RAM_SYNTH_STATE + 0x60) ^ 1)
-            self._simulate_bx_lr()
 
         # FUN_00007d58(touch_mask, extra)
         def h_7d58() -> None:
@@ -570,6 +574,7 @@ class Tmpm330Emulator:
         self.stock_callees = {
             0x00000670: h_0670,
             0x000009C4: h_09c4,
+            0x00000DBC: make_void_stub(0x0DBC, "FUN_00000dbc"),
             0x00000E2E: h_0e2e,
             0x00001054: h_1054,
             0x000017FC: h_17fc,
@@ -594,8 +599,12 @@ class Tmpm330Emulator:
             0x000074A8: h_74a8,
             0x000074B4: h_74b4,
             0x00007534: h_7534,
-            0x00007AC8: h_7ac8,
             0x00007D58: h_7d58,
+        }
+
+        # Pass-through observers run REAL stock code (checked before stock_callees).
+        self.passthrough_tracers = {
+            0x00007AC8: trace_7ac8,
         }
 
         # Note: in T-EMU-01, Reset calls [0x01A8] (SystemInit / PLL setup).
@@ -1123,16 +1132,16 @@ def test_emu_06_remaining_hooks(emu: Tmpm330Emulator) -> Dict[str, Any]:
     assert sram_4d["arp_count"] == 1, "Race A pad 11 did not enqueue arp note"
     assert (sram_4d["glob_pending"] & 0x80) == 0x80, "Race A PEND_TOUCH_ACTIVE not set"
 
-    # Press FUNC (btn_idx=7, pressed=1, panel+0xA6 = 0x80)
+    # Press FUNC (btn_idx=7, pressed=0x80 (1 << 7), panel+0xA6 = 0x80)
     emu.write_u16(RAM_PANEL_STATE + 0xA6, 0x0080)
     emu.clear_trace()
-    sp_b, sp_a = emu.run_range(0x00001AA9, 0x00001AAC, regs={UC_ARM_REG_R0: 7, UC_ARM_REG_R1: 1})
+    sp_b, sp_a = emu.run_range(0x00001AA9, 0x00001AAC, regs={UC_ARM_REG_R0: 7, UC_ARM_REG_R1: 0x80})
     assert sp_a == sp_b, "Race A FUNC press SP mismatch"
     sram_4d = emu.read_reworkd_sram()
     assert sram_4d["arp_count"] == 0, "Race A FUNC press did not release pad 11"
     assert ((sram_4d["ext_status"] >> 25) & 0x1F) == 0, "Race A ext_held != 0"
     e7ac8 = emu.events_named("FUN_00007ac8")
-    assert len(e7ac8) == 1 and e7ac8[0]["btn_idx"] == 7 and e7ac8[0]["pressed"] == 1
+    assert len(e7ac8) == 1 and e7ac8[0]["btn_idx"] == 7 and e7ac8[0]["pressed"] == 0x80, e7ac8
     assert (sram_4d["glob_pending"] & 0x08) == 0x08, "Race A TOUCH_LOCKOUT not set"
 
     # Race B: return to ui_mode = 0x00 while Pad 11 (0x0400) is STILL resting -> 0 phantom notes
@@ -1510,13 +1519,13 @@ def test_emu_09_mk2_menu_and_per_memory_save(emu: Tmpm330Emulator) -> Dict[str, 
     def double_tap_func_open() -> None:
         advance_4ms(100)
         emu.clear_trace()
-        sp_b, sp_a = emu.run_range(0x00001AA9, 0x00001AAC, regs={UC_ARM_REG_R0: 7, UC_ARM_REG_R1: 1})
+        sp_b, sp_a = emu.run_range(0x00001AA9, 0x00001AAC, regs={UC_ARM_REG_R0: 7, UC_ARM_REG_R1: 0x80})
         assert sp_a == sp_b
         sp_b, sp_a = emu.run_range(0x00001AA9, 0x00001AAC, regs={UC_ARM_REG_R0: 7, UC_ARM_REG_R1: 0})
         assert sp_a == sp_b
         advance_4ms(20)
         emu.clear_trace()
-        sp_b, sp_a = emu.run_range(0x00001AA9, 0x00001AAC, regs={UC_ARM_REG_R0: 7, UC_ARM_REG_R1: 1})
+        sp_b, sp_a = emu.run_range(0x00001AA9, 0x00001AAC, regs={UC_ARM_REG_R0: 7, UC_ARM_REG_R1: 0x80})
         assert sp_a == sp_b
         sp_b, sp_a = emu.run_range(0x00001AA9, 0x00001AAC, regs={UC_ARM_REG_R0: 7, UC_ARM_REG_R1: 0})
         assert sp_a == sp_b
@@ -1539,18 +1548,26 @@ def test_emu_09_mk2_menu_and_per_memory_save(emu: Tmpm330Emulator) -> Dict[str, 
         e0[15] = xr
         emu.uc.mem_write(RAM_PATTERN_BANK + slot_idx * 256 + 0xE0, bytes(e0))
 
-    # 3. Double-tap FUNC (btn_idx = 7) at 0x1AA8
+    # 3. Double-tap FUNC (btn_idx = 7) at 0x1AA8 with realistic PSoC 1 bit r1 = 0x80
     emu.clear_trace()
-    sp_b, sp_a = emu.run_range(0x00001AA9, 0x00001AAC, regs={UC_ARM_REG_R0: 7, UC_ARM_REG_R1: 1})
+    sp_b, sp_a = emu.run_range(0x00001AA9, 0x00001AAC, regs={UC_ARM_REG_R0: 7, UC_ARM_REG_R1: 0x80})
     assert sp_a == sp_b
+    assert emu.read_u8(RAM_TOUCH_STATE + 0x0F) == 0x13, (
+        f"Tap #1 FUNC press must drive real stock ui_mode to 0x13, got {emu.read_u8(RAM_TOUCH_STATE + 0x0F):#04x}"
+    )
     sp_b, sp_a = emu.run_range(0x00001AA9, 0x00001AAC, regs={UC_ARM_REG_R0: 7, UC_ARM_REG_R1: 0})
     assert sp_a == sp_b
-    assert len(emu.events_named("FUN_00007ac8")) == 2, "Tap #1 FUNC did not pass to stock"
+    assert emu.read_u8(RAM_TOUCH_STATE + 0x0F) == 0x00, (
+        f"Tap #1 FUNC release must restore real stock ui_mode to 0x00, got {emu.read_u8(RAM_TOUCH_STATE + 0x0F):#04x}"
+    )
+    tap1_7ac8 = emu.events_named("FUN_00007ac8")
+    assert len(tap1_7ac8) == 2, "Tap #1 FUNC did not pass to stock"
+    assert [(e["btn_idx"], e["pressed"]) for e in tap1_7ac8] == [(7, 0x80), (7, 0)], tap1_7ac8
     assert (emu.read_reworkd_sram()["mk2_flags"] & 0x02) != 0, "FUNC_ARMED not set after Tap #1"
 
     advance_4ms(20)  # +20 ticks (80 ms <= 88 ticks)
     emu.clear_trace()
-    sp_b, sp_a = emu.run_range(0x00001AA9, 0x00001AAC, regs={UC_ARM_REG_R0: 7, UC_ARM_REG_R1: 1})
+    sp_b, sp_a = emu.run_range(0x00001AA9, 0x00001AAC, regs={UC_ARM_REG_R0: 7, UC_ARM_REG_R1: 0x80})
     assert sp_a == sp_b
     assert len(emu.events_named("FUN_00007ac8")) == 0, "Tap #2 FUNC press was not swallowed"
     sram = emu.read_reworkd_sram()
@@ -1565,6 +1582,7 @@ def test_emu_09_mk2_menu_and_per_memory_save(emu: Tmpm330Emulator) -> Dict[str, 
     sp_b, sp_a = emu.run_range(0x00001AA9, 0x00001AAC, regs={UC_ARM_REG_R0: 7, UC_ARM_REG_R1: 0})
     assert sp_a == sp_b
     assert len(emu.events_named("FUN_00007ac8")) == 0, "Tap #2 FUNC release was not swallowed"
+    assert emu.read_u8(RAM_TOUCH_STATE + 0x0F) == 0x00, "Menu open must leave ui_mode at 0x00"
 
     # 4. Flow 1: Staged mk2_draft[16], Pad 16 "----", and Hold-to-Peek Pad 4 (>= 75 ticks / 300ms)
     emu.clear_trace()
@@ -1747,7 +1765,7 @@ def test_emu_09_mk2_menu_and_per_memory_save(emu: Tmpm330Emulator) -> Dict[str, 
 
     # Flow 4a: HOLD FUNC + Pad 11 passthrough -> stock FUN_00007ac8 + FUN_00007d58, restores LEDs, stays open
     emu.clear_trace()
-    emu.run_range(0x00001AA9, 0x00001AAC, regs={UC_ARM_REG_R0: 7, UC_ARM_REG_R1: 1})
+    emu.run_range(0x00001AA9, 0x00001AAC, regs={UC_ARM_REG_R0: 7, UC_ARM_REG_R1: 0x80})
     emu.run_range(0x00001A51, 0x00001A54, regs={UC_ARM_REG_R0: 0x0400, UC_ARM_REG_R1: 0})
     emu.run_range(0x00001A51, 0x00001A54, regs={UC_ARM_REG_R0: 0x0000, UC_ARM_REG_R1: 0})
     emu.run_range(0x00001AA9, 0x00001AAC, regs={UC_ARM_REG_R0: 7, UC_ARM_REG_R1: 0})
@@ -1760,7 +1778,7 @@ def test_emu_09_mk2_menu_and_per_memory_save(emu: Tmpm330Emulator) -> Dict[str, 
 
     # Flow 4b: Clean FUNC release -> Literal Undo (reverts voice_mode 3 -> 2 even after Live Apply), exits
     emu.clear_trace()
-    emu.run_range(0x00001AA9, 0x00001AAC, regs={UC_ARM_REG_R0: 7, UC_ARM_REG_R1: 1})
+    emu.run_range(0x00001AA9, 0x00001AAC, regs={UC_ARM_REG_R0: 7, UC_ARM_REG_R1: 0x80})
     emu.run_range(0x00001AA9, 0x00001AAC, regs={UC_ARM_REG_R0: 7, UC_ARM_REG_R1: 0})
     sram_undo = emu.read_reworkd_sram()
     assert (sram_undo["mk2_flags"] & 0x01) == 0, "Clean FUNC release did not exit menu"
@@ -1936,10 +1954,10 @@ class Mk2Rig:
 
     def open_menu(self) -> None:
         self.advance(100)
-        self.button(7, 1)
+        self.button(7, 0x80)
         self.button(7, 0)
         self.advance(15)
-        self.button(7, 1)
+        self.button(7, 0x80)
         self.button(7, 0)
         assert (self.sram()["mk2_flags"] & 0x01) != 0, "double-tap FUNC did not open the Mk2 menu"
 
@@ -2001,6 +2019,59 @@ def test_emu_10_mk2_menu_pro_bad_paths(emu: Tmpm330Emulator) -> Dict[str, Any]:
         except Exception as exc:  # noqa: BLE001 - collected and re-raised below with full evidence
             results.append({"scenario": name, "status": "FAIL", "error": f"{type(exc).__name__}: {exc}"})
             failures.append(f"{name}: {type(exc).__name__}: {exc}")
+
+    # ---- S0a: cold boot (magic == 0) double-tap FUNC must bootstrap and open the menu ------------------
+    def sc_cold_boot_double_tap_func() -> None:
+        emu.reset_sram()
+        emu.seed_glob_record(flags=GLOB_DEFAULT_FLAGS, midi_ch=0)
+        assert emu.read_reworkd_sram()["magic"] == 0x0000, "cold boot precondition: REWORKD magic must be 0"
+        emu.write_u8(RAM_TOUCH_STATE + 0x0F, 0x00)     # ui_mode = Play
+        emu.write_u16(RAM_TOUCH_STATE + 0x14, 0x0000)  # touch_shadow = 0
+        emu.write_u32(0x20000214, 0)                   # TMRB9 4ms tick = 0
+        emu.clear_trace()
+        # Deliberately NO 0x3AE8 lazy-init: 0x1AA8 must cold-bootstrap REWORKD SRAM by itself.
+        sp_b, sp_a = emu.run_range(0x00001AA9, 0x00001AAC, regs={UC_ARM_REG_R0: 7, UC_ARM_REG_R1: 0x80})
+        assert sp_a == sp_b, "cold-boot FUNC tap-1 press SP mismatch"
+        sp_b, sp_a = emu.run_range(0x00001AA9, 0x00001AAC, regs={UC_ARM_REG_R0: 7, UC_ARM_REG_R1: 0})
+        assert sp_a == sp_b, "cold-boot FUNC tap-1 release SP mismatch"
+        emu.write_u32(0x20000214, 20 << 3)             # +20 ticks (80 ms <= 88 ticks)
+        sp_b, sp_a = emu.run_range(0x00001AA9, 0x00001AAC, regs={UC_ARM_REG_R0: 7, UC_ARM_REG_R1: 0x80})
+        assert sp_a == sp_b, "cold-boot FUNC tap-2 press SP mismatch"
+        sp_b, sp_a = emu.run_range(0x00001AA9, 0x00001AAC, regs={UC_ARM_REG_R0: 7, UC_ARM_REG_R1: 0})
+        assert sp_a == sp_b, "cold-boot FUNC tap-2 release SP mismatch"
+        s = emu.read_reworkd_sram()
+        assert s["magic"] == REWORKD_SRAM_MAGIC, (
+            f"cold-boot double-tap did not initialise REWORKD SRAM magic: {s['magic']:#06x}"
+        )
+        assert (s["mk2_flags"] & 0x01) != 0, "cold-boot double-tap did not open the Mk2 menu"
+        assert emu.read_u8(RAM_TOUCH_STATE + 0x0F) == 0x00, (
+            f"cold-boot menu must leave ui_mode at 0x00, got {emu.read_u8(RAM_TOUCH_STATE + 0x0F):#04x}"
+        )
+        assert [e["str4"] for e in emu.events_named("FUN_00001054")] == ["Mh2 "], (
+            f"cold-boot menu did not render 'Mh2 ': {[e['str4'] for e in emu.events_named('FUN_00001054')]}"
+        )
+
+    run("cold_boot_double_tap_func", sc_cold_boot_double_tap_func)
+
+    # ---- S0b: real-silicon FUNC + Pad outside the menu must not arm a double tap -----------------------
+    def sc_func_pad_outside_menu_no_arm() -> None:
+        rig = Mk2Rig(emu, playing=1, step=5, slot=1)
+        emu.clear_trace()
+        rig.button(7, 0x80)
+        assert emu.read_u8(RAM_TOUCH_STATE + 0x0F) == 0x13, (
+            f"FUNC press must run real stock ui_mode -> 0x13, got {emu.read_u8(RAM_TOUCH_STATE + 0x0F):#04x}"
+        )
+        rig.touch(0x0400)
+        rig.button(7, 0)
+        assert emu.read_u8(RAM_TOUCH_STATE + 0x0F) == 0x00, (
+            f"FUNC release must restore ui_mode -> 0x00, got {emu.read_u8(RAM_TOUCH_STATE + 0x0F):#04x}"
+        )
+        assert rig.stock_buttons() == [(7, 0x80), (7, 0)], rig.stock_buttons()
+        s = rig.sram()
+        assert (s["mk2_flags"] & 0x02) == 0, "FUNC + Pad outside menu must leave FUNC_ARMED == 0"
+        assert (s["mk2_flags"] & 0x01) == 0, "FUNC + Pad outside menu must not open the Mk2 menu"
+
+    run("func_pad_outside_menu_no_arm", sc_func_pad_outside_menu_no_arm)
 
     # ---- S1: reopen with PEND_BAR_APPLY / PEND_BAR_SAVE pending (PLAY|REC x playing|stopped) ----------
     def sc_reopen(is_rec: int, stopped: int) -> None:
@@ -2146,7 +2217,7 @@ def test_emu_10_mk2_menu_pro_bad_paths(emu: Tmpm330Emulator) -> Dict[str, Any]:
         rig.open_menu()
         rig.tap_pad(7)
         emu.clear_trace()
-        rig.button(7, 1)
+        rig.button(7, 0x80)
         rig.button(exit_btn, 1)
         assert (rig.sram()["mk2_flags"] & 0x01) == 0
         rig.button(7, 0)
@@ -2162,8 +2233,8 @@ def test_emu_10_mk2_menu_pro_bad_paths(emu: Tmpm330Emulator) -> Dict[str, Any]:
         rig.open_menu()
         rig.tap_pad(7)
         emu.clear_trace()
-        rig.button(7, 1)
-        rig.touch(0x0400)    # FUNC_PASS: stock press (7,1) + forwarded touch
+        rig.button(7, 0x80)
+        rig.touch(0x0400)    # FUNC_PASS: stock press (7, 1) from reworkd_mk2_handle_touch_ex + forwarded touch
         rig.touch(0x0400)    # second event with PASS already active
         rig.button(3, 1)     # REC exits
         assert (rig.sram()["mk2_flags"] & 0x01) == 0 and rig.str4()[-1] == "S M2"
@@ -2192,7 +2263,7 @@ def test_emu_10_mk2_menu_pro_bad_paths(emu: Tmpm330Emulator) -> Dict[str, Any]:
         rig.clock()
         assert rig.sram()["voice_mode"] == 4, "Live Apply did not commit the imported Chord"
         emu.clear_trace()
-        rig.button(7, 1)
+        rig.button(7, 0x80)
         rig.button(7, 0)
         s = rig.sram()
         assert (s["mk2_flags"] & 0x01) == 0 and rig.str4() == ["Undo"]

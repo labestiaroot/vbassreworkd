@@ -81,7 +81,7 @@ extern "C" {
 #define REWORKD_MK2_PAD_PEEKED        0x10u
 #define REWORKD_MK2_FUNC_HELD         0x20u
 #define REWORKD_MK2_PAD_NONE          0xFFu
-#define REWORKD_MK2_DBL_TAP_4MS       88u  /* ~352 ms */
+#define REWORKD_MK2_DBL_TAP_4MS       110u /* ~440 ms (PSoC 1 3-scan debounce tolerance) */
 #define REWORKD_MK2_PEEK_HOLD_4MS     75u  /* ~300 ms */
 
 /* mk2_flags2 bit layout & live-apply timing */

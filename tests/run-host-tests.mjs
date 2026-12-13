@@ -49,7 +49,7 @@ function runHostSuite(zigExe) {
       name: 'host',
       src: TEST_C_FILE,
       exe: path.join(tmpDir, process.platform === 'win32' ? 'test_reworkd_host.exe' : 'test_reworkd_host'),
-      pattern: /REWORKD firmware C11 host emulation suite PASSED \(31\/31 suites\)/
+      pattern: /REWORKD firmware C11 host emulation suite PASSED \(32\/32 suites\)/
     },
     {
       name: 'unit',

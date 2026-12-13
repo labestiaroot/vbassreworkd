@@ -991,10 +991,10 @@ static void test_latch_on_play_arp_rec_16_and_bughunt_guards(void) {
 }
 
 static void mk2_open_via_double_tap(reworkd_sim_ctx_t *ctx, uint8_t gap_4ms) {
-    assert(reworkd_sim_button(7u, 1u) == 0u);
+    assert(reworkd_sim_button(7u, 0x80u) == 0u);
     assert(reworkd_sim_button(7u, 0u) == 0u);
     reworkd_sim_advance_4ms(ctx, gap_4ms);
-    assert(reworkd_sim_button(7u, 1u) == 1u);
+    assert(reworkd_sim_button(7u, 0x80u) == 1u);
     assert(reworkd_mk2_is_open() == 1u);
     assert(reworkd_sim_button(7u, 0u) == 1u);
 }
@@ -1037,61 +1037,63 @@ static void test_mk2_menu_and_per_memory_save(void) {
     s = reworkd_sim_get_sram();
     ctx.ui_mode = 0x00u;
 
-    /* Single FUNC tap passes to stock and does not open menu */
-    assert(reworkd_sim_button(7u, 1u) == 0u);
+    /* Single FUNC tap passes to stock (ui_mode 0x00 -> 0x13 -> 0x00) and does not open menu */
+    assert(reworkd_sim_button(7u, 0x80u) == 0u);
+    assert(ctx.ui_mode == 0x13u);
     assert(reworkd_sim_button(7u, 0u) == 0u);
+    assert(ctx.ui_mode == 0x00u);
     assert(reworkd_mk2_is_open() == 0u);
     assert(ctx.func_led_blink == 0u);
     assert(ctx.stock_button_count == 2u);
 
-    /* Expired window (> 88 ticks / 352 ms) via main_poll resets arming */
-    reworkd_sim_advance_4ms(&ctx, 89u);
+    /* Expired window (> 110 ticks / 440 ms) via main_poll resets arming */
+    reworkd_sim_advance_4ms(&ctx, 111u);
     reworkd_sim_main_poll();
     assert((s->mk2_flags & REWORKD_MK2_FUNC_ARMED) == 0u);
-    assert(reworkd_sim_button(7u, 1u) == 0u);
+    assert(reworkd_sim_button(7u, 0x80u) == 0u);
     assert(reworkd_sim_button(7u, 0u) == 0u);
     assert(reworkd_mk2_is_open() == 0u);
     assert(ctx.func_led_blink == 0u);
 
-    /* Expired window (> 88 ticks) without main_poll also must not open */
-    reworkd_sim_advance_4ms(&ctx, 89u);
-    assert(reworkd_sim_button(7u, 1u) == 0u);
+    /* Expired window (> 110 ticks) without main_poll also must not open */
+    reworkd_sim_advance_4ms(&ctx, 111u);
+    assert(reworkd_sim_button(7u, 0x80u) == 0u);
     assert(reworkd_mk2_is_open() == 0u);
     assert(reworkd_sim_button(7u, 0u) == 0u);
 
     /* Let tap-1 arming from line above expire before testing FUNC + Pad 11 combo */
-    reworkd_sim_advance_4ms(&ctx, 89u);
+    reworkd_sim_advance_4ms(&ctx, 111u);
     reworkd_sim_main_poll();
 
     /* FUNC + Pad 11 held combo clears arming and blocks double-tap entry */
-    assert(reworkd_sim_button(7u, 1u) == 0u);
+    assert(reworkd_sim_button(7u, 0x80u) == 0u);
     assert(reworkd_sim_touch_ui(0x0400u) == 0u);
     assert(reworkd_sim_touch_ui(0x0000u) == 0u);
     assert(reworkd_sim_button(7u, 0u) == 0u);
     assert((s->mk2_flags & REWORKD_MK2_FUNC_ARMED) == 0u);
     reworkd_sim_advance_4ms(&ctx, 10u);
-    assert(reworkd_sim_button(7u, 1u) == 0u);
+    assert(reworkd_sim_button(7u, 0x80u) == 0u);
     assert(reworkd_sim_button(7u, 0u) == 0u);
     assert(reworkd_mk2_is_open() == 0u);
     assert(ctx.func_led_blink == 0u);
 
     /* Non-play ui_mode != 0x00 blocks double-tap entry */
     ctx.ui_mode = 0x05u;
-    assert(reworkd_sim_button(7u, 1u) == 0u);
+    assert(reworkd_sim_button(7u, 0x80u) == 0u);
     assert(reworkd_sim_button(7u, 0u) == 0u);
     reworkd_sim_advance_4ms(&ctx, 10u);
-    assert(reworkd_sim_button(7u, 1u) == 0u);
+    assert(reworkd_sim_button(7u, 0x80u) == 0u);
     assert(reworkd_sim_button(7u, 0u) == 0u);
     assert(reworkd_mk2_is_open() == 0u);
 
-    /* Exact 88-tick double-tap in ui_mode == 0x00 opens Mk2 menu and swallows tap #2 */
+    /* Exact 110-tick (440 ms) double-tap in ui_mode == 0x00 opens Mk2 menu and swallows tap #2 */
     ctx.ui_mode = 0x00u;
     ctx.stock_button_count = 0u;
-    assert(reworkd_sim_button(7u, 1u) == 0u);
+    assert(reworkd_sim_button(7u, 0x80u) == 0u);
     assert(reworkd_sim_button(7u, 0u) == 0u);
     assert(ctx.stock_button_count == 2u);
-    reworkd_sim_advance_4ms(&ctx, 88u);
-    assert(reworkd_sim_button(7u, 1u) == 1u);
+    reworkd_sim_advance_4ms(&ctx, 110u);
+    assert(reworkd_sim_button(7u, 0x80u) == 1u);
     assert(reworkd_mk2_is_open() == 1u);
     assert(ctx.func_led_blink == 1u);
     assert(strcmp(ctx.last_7seg, "Mh2 ") == 0);
@@ -2131,47 +2133,58 @@ static void test_mk2_func_window_and_pad_hold_8bit_timers(void) {
     reworkd_sram_t *s;
     uint16_t guard;
 
-    /* mk2_func_t4ms 8-bit wrap: tap #1 at tick 240, tap #2 exactly 88 ticks later (wraps to 72). */
+    /* mk2_func_t4ms 8-bit wrap: tap #1 at tick 240, tap #2 exactly 110 ticks later (wraps to 94). */
     s = mk2_boot(&ctx, 1u);
     ctx.sim_time_4ms = 240u;
-    assert(reworkd_sim_button(7u, 1u) == 0u);
+    assert(reworkd_sim_button(7u, 0x80u) == 0u);
+    assert(ctx.ui_mode == 0x13u);
     assert(reworkd_sim_button(7u, 0u) == 0u);
-    reworkd_sim_advance_4ms(&ctx, 88u);
-    reworkd_sim_main_poll(); /* 88 is still inside the window: menu_tick must NOT expire ARMED */
+    assert(ctx.ui_mode == 0x00u);
+    reworkd_sim_advance_4ms(&ctx, 110u);
+    reworkd_sim_main_poll(); /* 110 is still inside the 440 ms window: menu_tick must NOT expire ARMED */
     assert((s->mk2_flags & REWORKD_MK2_FUNC_ARMED) != 0u);
-    assert(reworkd_sim_button(7u, 1u) == 1u);
+    assert(reworkd_sim_button(7u, 0x80u) == 1u);
     assert(reworkd_mk2_is_open() == 1u);
 
-    /* ... and 89 ticks across the wrap does NOT open (and menu_tick expires the arming). */
+    /* ... and 111 ticks across the wrap does NOT open (and menu_tick expires the arming). */
     s = mk2_boot(&ctx, 1u);
     ctx.sim_time_4ms = 240u;
-    assert(reworkd_sim_button(7u, 1u) == 0u);
+    assert(reworkd_sim_button(7u, 0x80u) == 0u);
     assert(reworkd_sim_button(7u, 0u) == 0u);
-    reworkd_sim_advance_4ms(&ctx, 89u);
+    reworkd_sim_advance_4ms(&ctx, 111u);
     reworkd_sim_main_poll();
     assert((s->mk2_flags & REWORKD_MK2_FUNC_ARMED) == 0u);
-    assert(reworkd_sim_button(7u, 1u) == 0u);
+    assert(reworkd_sim_button(7u, 0x80u) == 0u);
     assert(reworkd_mk2_is_open() == 0u);
     assert(reworkd_sim_button(7u, 0u) == 0u);
 
-    /* Same boundary without main_poll: press path computes in_win itself (88 opens, 89 doesn't). */
+    /* Same boundary without main_poll: press path computes in_win itself (110 opens, 111 doesn't). */
     s = mk2_boot(&ctx, 1u);
     ctx.sim_time_4ms = 200u;
-    assert(reworkd_sim_button(7u, 1u) == 0u);
+    assert(reworkd_sim_button(7u, 0x80u) == 0u);
     assert(reworkd_sim_button(7u, 0u) == 0u);
-    reworkd_sim_advance_4ms(&ctx, 89u);
-    assert(reworkd_sim_button(7u, 1u) == 0u);
+    reworkd_sim_advance_4ms(&ctx, 110u);
+    assert(reworkd_sim_button(7u, 0x80u) == 1u);
+    assert(reworkd_mk2_is_open() == 1u);
+    assert(reworkd_sim_button(7u, 0u) == 1u);
+
+    s = mk2_boot(&ctx, 1u);
+    ctx.sim_time_4ms = 200u;
+    assert(reworkd_sim_button(7u, 0x80u) == 0u);
+    assert(reworkd_sim_button(7u, 0u) == 0u);
+    reworkd_sim_advance_4ms(&ctx, 111u);
+    assert(reworkd_sim_button(7u, 0x80u) == 0u);
     assert(reworkd_mk2_is_open() == 0u);
     assert(reworkd_sim_button(7u, 0u) == 0u);
 
-    /* Long FUNC hold (> 88 ticks) never arms the double tap. */
+    /* Long FUNC hold (> 110 ticks) never arms the double tap. */
     s = mk2_boot(&ctx, 1u);
-    assert(reworkd_sim_button(7u, 1u) == 0u);
-    reworkd_sim_advance_4ms(&ctx, 90u);
+    assert(reworkd_sim_button(7u, 0x80u) == 0u);
+    reworkd_sim_advance_4ms(&ctx, 111u);
     assert(reworkd_sim_button(7u, 0u) == 0u);
     assert((s->mk2_flags & REWORKD_MK2_FUNC_ARMED) == 0u);
     reworkd_sim_advance_4ms(&ctx, 5u);
-    assert(reworkd_sim_button(7u, 1u) == 0u);
+    assert(reworkd_sim_button(7u, 0x80u) == 0u);
     assert(reworkd_mk2_is_open() == 0u);
     assert(reworkd_sim_button(7u, 0u) == 0u);
 
@@ -2500,13 +2513,16 @@ static void test_mk2_touch_masks_and_button_range(void) {
     assert(ctx.stock_button_count == before + 2u * 251u + 3u);
     assert(reworkd_mk2_is_open() == 0u);
 
-    /* A non-FUNC button pressed while FUNC is held marks FUNC_COMBO and blocks arming on release. */
+    /* A non-FUNC button pressed while FUNC is held (ui_mode == 0x13) clears FUNC_HELD and blocks arming. */
     reworkd_sim_advance_4ms(&ctx, 100u);
-    assert(reworkd_sim_button(7u, 1u) == 0u);
+    assert(reworkd_sim_button(7u, 0x80u) == 0u);
+    assert(ctx.ui_mode == 0x13u);
+    assert((s->mk2_flags & REWORKD_MK2_FUNC_HELD) != 0u);
     assert(reworkd_sim_button(5u, 1u) == 0u);
-    assert((s->mk2_flags & REWORKD_MK2_FUNC_COMBO) != 0u);
+    assert((s->mk2_flags & (REWORKD_MK2_FUNC_HELD | REWORKD_MK2_FUNC_ARMED)) == 0u);
     assert(reworkd_sim_button(5u, 0u) == 0u);
     assert(reworkd_sim_button(7u, 0u) == 0u);
+    assert(ctx.ui_mode == 0x00u);
     assert((s->mk2_flags & REWORKD_MK2_FUNC_ARMED) == 0u);
 
     /* ui_mode != 0 clears all arming bits and never opens the menu. */
@@ -2520,8 +2536,10 @@ static void test_mk2_magic_guard_makes_everything_a_noop(void) {
     reworkd_sim_ctx_t ctx;
     reworkd_sram_t *s;
     reworkd_sram_t snap;
-    uint32_t btn_before;
-    uint32_t touch_before;
+    uint8_t src[256];
+    uint8_t dst[256];
+    uint8_t slot[256];
+    uint16_t i;
 
     s = mk2_boot(&ctx, 1u);
     s->mk2_flags = REWORKD_MK2_MENU_OPEN | REWORKD_MK2_FUNC_ARMED;
@@ -2529,35 +2547,73 @@ static void test_mk2_magic_guard_makes_everything_a_noop(void) {
     assert(reworkd_mk2_is_open() == 1u);
     s->magic = 0x0000u;
     memcpy(&snap, s, sizeof(snap));
-    btn_before = ctx.stock_button_count;
-    touch_before = ctx.stock_touch_count;
 
+    /* Core non-entry Mk2 helpers + mem hooks MUST stay no-ops when magic != 0x5257. */
     assert(reworkd_mk2_is_open() == 0u);
     reworkd_mk2_on_clock_tick();
     reworkd_mk2_menu_tick();
     assert(memcmp(&snap, s, sizeof(snap)) == 0);
-    assert(reworkd_sim_button(7u, 1u) == 0u);
-    assert(reworkd_sim_button(0u, 0u) == 0u);
-    assert(ctx.stock_button_count == btn_before + 2u);
-    assert(reworkd_sim_touch_ui(0x0001u) == 0u);
-    assert(ctx.stock_touch_count == touch_before + 1u);
-    assert(memcmp(&snap, s, sizeof(snap)) == 0);
+
+    for (i = 0u; i < 256u; ++i) {
+        src[i] = (uint8_t)(255u - i);
+        slot[i] = 0u;
+    }
+    slot[0xE0u] = 0x4Du;
+    slot[0xE1u] = 0x32u;
+    slot[0xE2u] = (uint8_t)VB_VOICE_POLY3;
+    slot[0xEFu] = mk2_xor15(&slot[0xE0u]);
+    memset(dst, 0, sizeof(dst));
+    reworkd_c_mem_save_hook(dst, src, REWORKD_PATTERN_SIZE_BYTES);
+    assert(src[0xE0u] == (uint8_t)(255u - 0xE0u));
+    assert(memcmp(dst, src, 256u) == 0);
+    reworkd_c_mem_load_hook(dst, slot, REWORKD_PATTERN_SIZE_BYTES);
+    assert(memcmp(dst, slot, 256u) == 0);
+    assert(s->voice_mode == (uint8_t)VB_VOICE_UNISON);
     assert(ctx.flash_commit_count == 0u);
     assert(ctx.all_notes_off_count == 0u);
 
-    /* 0x5257 is the only magic that enables the machine (every single-bit flip is rejected). */
+    /* 0x5257 is the only magic that enables those guards (every single-bit flip is rejected). */
     {
         uint8_t bit;
         for (bit = 0u; bit < 16u; ++bit) {
             s->magic = (uint16_t)(REWORKD_SRAM_MAGIC ^ (uint16_t)(1u << bit));
             assert(reworkd_mk2_is_open() == 0u);
-            assert(reworkd_sim_button(1u, 1u) == 0u);
+            reworkd_mk2_on_clock_tick();
+            reworkd_mk2_menu_tick();
+            reworkd_c_mem_load_hook(dst, slot, REWORKD_PATTERN_SIZE_BYTES);
+            assert(s->voice_mode == (uint8_t)VB_VOICE_UNISON);
         }
     }
     s->magic = REWORKD_SRAM_MAGIC;
     assert(reworkd_mk2_is_open() == 1u);
 
+    /* Cold-boot lazy init: button and touch UI entries initialize magic == 0x5257 immediately. */
+    memset(s, 0, sizeof(*s));
+    ctx.ui_mode = 0x00u;
+    ctx.sim_time_4ms = 0u;
+    assert(s->magic == 0x0000u);
+    assert(reworkd_sim_button(7u, 0x80u) == 0u);
+    assert(s->magic == REWORKD_SRAM_MAGIC);
+    assert(ctx.ui_mode == 0x13u);
+    assert(reworkd_sim_button(7u, 0u) == 0u);
+    assert(ctx.ui_mode == 0x00u);
+    assert((s->mk2_flags & REWORKD_MK2_FUNC_ARMED) != 0u);
+    reworkd_sim_advance_4ms(&ctx, 15u);
+    assert(reworkd_sim_button(7u, 0x80u) == 1u);
+    assert(reworkd_sim_button(7u, 0u) == 1u);
+    assert(reworkd_mk2_is_open() == 1u);
+    assert(strcmp(ctx.last_7seg, "Mh2 ") == 0);
+
+    memset(s, 0, sizeof(*s));
+    ctx.ui_mode = 0x00u;
+    assert(s->magic == 0x0000u);
+    assert(reworkd_sim_touch_ui(0x0001u) == 0u);
+    assert(s->magic == REWORKD_SRAM_MAGIC);
+    assert(reworkd_sim_touch_ui(0x0000u) == 0u);
+
     /* Platform context unbound (no active pattern / bank): SAVE commit degrades gracefully. */
+    s = mk2_boot(&ctx, 1u);
+    s->mk2_flags = REWORKD_MK2_MENU_OPEN;
     s->mk2_flags2 = (uint8_t)(REWORKD_MK2_F2_PEND_BAR_APPLY | REWORKD_MK2_F2_PEND_BAR_SAVE);
     s->mk2_pending_slot = 3u;
     reworkd_sim_bind(NULL);
@@ -2749,7 +2805,7 @@ static void test_mk2_defensive_corrupt_state_guards(void) {
  * (stock never sees the press). If PLAY/REC is pressed while FUNC is still held, the menu exits and
  * FUNC_MENU_HELD is cleared WITHOUT arming a swallow for the pending FUNC release, so the later
  * FUNC-up falls through to the stock => the stock sees a FUNC release it never saw pressed
- * (and, when inside the 88-tick window of tap #1, that orphan release also arms a new double tap).
+ * (and, when inside the 110-tick window of tap #1, that orphan release also arms a new double tap).
  * Expected stock traffic for the gesture FUNC down -> PLAY down -> FUNC up: 0 calls. */
 static void test_mk2_defect_func_held_then_play_or_rec_orphans_stock_release(void) {
     static const uint32_t exits[2] = { 2u, 3u };
@@ -2958,7 +3014,7 @@ static void test_mk2_w2d_g10_07_other_input_cancels_func_armed(void) {
         assert(reworkd_sim_button(7u, 1u) == 0u);
         assert(reworkd_sim_button(7u, 0u) == 0u);
         assert((s->mk2_flags & REWORKD_MK2_FUNC_ARMED) != 0u);
-        reworkd_sim_advance_4ms(&ctx, 10u); /* well inside the 88-tick window */
+        reworkd_sim_advance_4ms(&ctx, 10u); /* well inside the 110-tick window */
         if (via_touch != 0u) {
             (void)reworkd_sim_touch_ui(0x0001u);
             assert((s->mk2_flags & REWORKD_MK2_FUNC_ARMED) == 0u);
@@ -3021,6 +3077,118 @@ static void test_mk2_w2d_g05_passthrough_exact_stock_buttons_and_panel_restore(v
     }
 }
 
+/* Wave 2A: Real-silicon ui_mode == 0x13 FUNC handling, non-FUNC modes, and cold-boot lazy init. */
+static void test_mk2_real_silicon_func_ui_mode_and_cold_boot(void) {
+    static const uint8_t blocked_modes[3] = { 0x14u, 0x26u, 0x27u };
+    reworkd_sim_ctx_t ctx;
+    reworkd_sram_t *s;
+    uint8_t i;
+
+    /* 1. FUNC press (0x80) drives ui_mode 0x00 -> 0x13; FUNC release with FUNC_HELD==1 while
+     *    ui_mode==0x13 sets FUNC_ARMED and stock restores 0x00; Tap #2 opens the menu. */
+    s = mk2_boot(&ctx, 0u);
+    assert(ctx.ui_mode == 0x00u);
+    assert(reworkd_sim_button(7u, 0x80u) == 0u);
+    assert(ctx.ui_mode == 0x13u);
+    assert((s->mk2_flags & REWORKD_MK2_FUNC_HELD) != 0u);
+    assert(reworkd_sim_button(7u, 0u) == 0u);
+    assert(ctx.ui_mode == 0x00u);
+    assert((s->mk2_flags & REWORKD_MK2_FUNC_ARMED) != 0u);
+    reworkd_sim_advance_4ms(&ctx, 20u);
+    assert(reworkd_sim_button(7u, 0x80u) == 1u);
+    assert(reworkd_sim_button(7u, 0u) == 1u);
+    assert(reworkd_mk2_is_open() == 1u);
+    assert(strcmp(ctx.last_7seg, "Mh2 ") == 0);
+
+    /* 2. FUNC release while ui_mode == 0x13 with FUNC_HELD == 0 MUST NOT arm double-tap. */
+    s = mk2_boot(&ctx, 0u);
+    ctx.ui_mode = 0x13u;
+    s->mk2_flags = 0u;
+    s->mk2_func_t4ms = ctx.sim_time_4ms;
+    assert(reworkd_sim_button(7u, 0u) == 0u);
+    assert(ctx.ui_mode == 0x00u);
+    assert((s->mk2_flags & REWORKD_MK2_FUNC_ARMED) == 0u);
+    reworkd_sim_advance_4ms(&ctx, 10u);
+    assert(reworkd_sim_button(7u, 0x80u) == 0u);
+    assert(reworkd_mk2_is_open() == 0u);
+
+    /* 3. FUNC press/release while ui_mode is 0x14 / 0x26 / 0x27 MUST NOT set FUNC_HELD or arm. */
+    for (i = 0u; i < 3u; ++i) {
+        s = mk2_boot(&ctx, 0u);
+        ctx.ui_mode = blocked_modes[i];
+        s->mk2_flags = REWORKD_MK2_FUNC_ARMED;
+        assert(reworkd_sim_button(7u, 0x80u) == 0u);
+        assert((s->mk2_flags & (REWORKD_MK2_FUNC_HELD | REWORKD_MK2_FUNC_ARMED)) == 0u);
+        assert(ctx.ui_mode == blocked_modes[i]);
+        assert(reworkd_sim_button(7u, 0u) == 0u);
+        assert((s->mk2_flags & (REWORKD_MK2_FUNC_HELD | REWORKD_MK2_FUNC_ARMED)) == 0u);
+        assert(reworkd_mk2_is_open() == 0u);
+    }
+
+    /* 4. FUNC held (ui_mode == 0x13) + PLAY (btn_idx == 2) + FUNC release MUST NOT arm. */
+    s = mk2_boot(&ctx, 0u);
+    assert(reworkd_sim_button(7u, 0x80u) == 0u);
+    assert(ctx.ui_mode == 0x13u);
+    assert((s->mk2_flags & REWORKD_MK2_FUNC_HELD) != 0u);
+    assert(reworkd_sim_button(2u, 1u) == 0u);
+    assert((s->mk2_flags & (REWORKD_MK2_FUNC_HELD | REWORKD_MK2_FUNC_ARMED)) == 0u);
+    assert(reworkd_sim_button(2u, 0u) == 0u);
+    assert(reworkd_sim_button(7u, 0u) == 0u);
+    assert(ctx.ui_mode == 0x00u);
+    assert((s->mk2_flags & REWORKD_MK2_FUNC_ARMED) == 0u);
+    reworkd_sim_advance_4ms(&ctx, 10u);
+    assert(reworkd_sim_button(7u, 0x80u) == 0u);
+    assert(reworkd_mk2_is_open() == 0u);
+
+    /* 5. Cold-boot (s->magic == 0) double-tap FUNC (0x80) and touch lazy init without prior CC. */
+    reworkd_sim_init(&ctx, 0u);
+    s = reworkd_sim_get_sram();
+    memset(s, 0, sizeof(*s));
+    ctx.ui_mode = 0x00u;
+    assert(s->magic == 0x0000u);
+    assert(reworkd_sim_button(7u, 0x80u) == 0u);
+    assert(s->magic == REWORKD_SRAM_MAGIC);
+    assert(ctx.ui_mode == 0x13u);
+    assert(reworkd_sim_button(7u, 0u) == 0u);
+    assert(ctx.ui_mode == 0x00u);
+    reworkd_sim_advance_4ms(&ctx, 15u);
+    assert(reworkd_sim_button(7u, 0x80u) == 1u);
+    assert(reworkd_sim_button(7u, 0u) == 1u);
+    assert(reworkd_mk2_is_open() == 1u);
+    assert(strcmp(ctx.last_7seg, "Mh2 ") == 0);
+
+    reworkd_sim_init(&ctx, 0u);
+    s = reworkd_sim_get_sram();
+    memset(s, 0, sizeof(*s));
+    ctx.ui_mode = 0x00u;
+    assert(reworkd_sim_touch_ui(0x0001u) == 0u);
+    assert(s->magic == REWORKD_SRAM_MAGIC);
+
+    /* 6. G11-04: FUNC press (0x80) while ui_mode == 0x13 inside 110u window with FUNC_ARMED|FUNC_HELD
+     *    or FUNC_HELD alone must wipe arming bits, preserve mk2_func_t4ms, and never open. */
+    s = mk2_boot(&ctx, 0u);
+    ctx.ui_mode = 0x13u;
+    ctx.sim_time_4ms = 40u;
+    s->mk2_func_t4ms = 40u;
+    s->mk2_flags = (uint8_t)(REWORKD_MK2_FUNC_ARMED | REWORKD_MK2_FUNC_COMBO | REWORKD_MK2_FUNC_HELD);
+    reworkd_sim_advance_4ms(&ctx, 10u);
+    assert(reworkd_sim_button(7u, 0x80u) == 0u);
+    assert(reworkd_mk2_is_open() == 0u);
+    assert(s->mk2_flags == 0u);
+    assert(s->mk2_func_t4ms == 40u);
+
+    s = mk2_boot(&ctx, 0u);
+    ctx.ui_mode = 0x13u;
+    ctx.sim_time_4ms = 60u;
+    s->mk2_func_t4ms = 60u;
+    s->mk2_flags = REWORKD_MK2_FUNC_HELD;
+    reworkd_sim_advance_4ms(&ctx, 10u);
+    assert(reworkd_sim_button(7u, 0x80u) == 0u);
+    assert(reworkd_mk2_is_open() == 0u);
+    assert(s->mk2_flags == 0u);
+    assert(s->mk2_func_t4ms == 60u);
+}
+
 int main(void) {
     test_sram_layout_and_init();
     test_stress_zero_stuck_notes_and_voice_modes();
@@ -3053,10 +3221,11 @@ int main(void) {
     test_mk2_w2d_g09_07_pad16_never_marks_live_dirty();
     test_mk2_w2d_g10_07_other_input_cancels_func_armed();
     test_mk2_w2d_g05_passthrough_exact_stock_buttons_and_panel_restore();
+    test_mk2_real_silicon_func_ui_mode_and_cold_boot();
     if (g_failures != 0) {
         fprintf(stderr, "REWORKD firmware C11 host emulation suite FAILED (%d failures)\n", g_failures);
         return 1;
     }
-    printf("REWORKD firmware C11 host emulation suite PASSED (31/31 suites)\n");
+    printf("REWORKD firmware C11 host emulation suite PASSED (32/32 suites)\n");
     return 0;
 }

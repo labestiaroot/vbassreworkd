@@ -50,10 +50,10 @@ static reworkd_sram_t *boot(reworkd_sim_ctx_t *ctx) {
 
 static void open_menu(reworkd_sim_ctx_t *ctx) {
     reworkd_sim_advance_4ms(ctx, 100u);
-    assert(reworkd_sim_button(7u, 1u) == 0u);
+    assert(reworkd_sim_button(7u, 0x80u) == 0u);
     assert(reworkd_sim_button(7u, 0u) == 0u);
     reworkd_sim_advance_4ms(ctx, 15u);
-    assert(reworkd_sim_button(7u, 1u) == 1u);
+    assert(reworkd_sim_button(7u, 0x80u) == 1u);
     assert(reworkd_sim_button(7u, 0u) == 1u);
     assert(reworkd_mk2_is_open() == 1u);
 }
@@ -741,6 +741,79 @@ static void test_handle_button_direct_arguments(void) {
     open_menu(&ctx);
     assert(reworkd_mk2_handle_button(3u, 1u, 0x00u, 0x0000u) == 1u);
     assert((s->glob_pending & REWORKD_PEND_TOUCH_LOCKOUT) == 0u);
+
+    /* Real-silicon ui_mode == 0x13 FUNC release with FUNC_HELD == 1 arms; FUNC_HELD == 0 does NOT. */
+    s = boot(&ctx);
+    reworkd_sim_advance_4ms(&ctx, 100u);
+    assert(reworkd_mk2_handle_button(7u, 0x80u, 0x00u, 0u) == 0u);
+    assert((s->mk2_flags & REWORKD_MK2_FUNC_HELD) != 0u);
+    assert(reworkd_mk2_handle_button(7u, 0u, 0x13u, 0u) == 0u);
+    assert((s->mk2_flags & REWORKD_MK2_FUNC_ARMED) != 0u);
+    reworkd_sim_advance_4ms(&ctx, 110u);
+    assert(reworkd_mk2_handle_button(7u, 0x80u, 0x00u, 0u) == 1u);
+    assert(reworkd_mk2_is_open() == 1u);
+
+    /* Expired at 111 ticks on direct press path. */
+    s = boot(&ctx);
+    reworkd_sim_advance_4ms(&ctx, 100u);
+    assert(reworkd_mk2_handle_button(7u, 0x80u, 0x00u, 0u) == 0u);
+    assert(reworkd_mk2_handle_button(7u, 0u, 0x13u, 0u) == 0u);
+    assert((s->mk2_flags & REWORKD_MK2_FUNC_ARMED) != 0u);
+    reworkd_sim_advance_4ms(&ctx, 111u);
+    assert(reworkd_mk2_handle_button(7u, 0x80u, 0x00u, 0u) == 0u);
+    assert(reworkd_mk2_is_open() == 0u);
+
+    /* Release in ui_mode == 0x13 with FUNC_HELD == 0 must NOT arm. */
+    s = boot(&ctx);
+    s->mk2_func_t4ms = ctx.sim_time_4ms;
+    assert(reworkd_mk2_handle_button(7u, 0u, 0x13u, 0u) == 0u);
+    assert((s->mk2_flags & REWORKD_MK2_FUNC_ARMED) == 0u);
+
+    /* ui_mode == 0x14 / 0x26 / 0x27 blocks FUNC_HELD and clears arming. */
+    {
+        static const uint8_t modes[3] = { 0x14u, 0x26u, 0x27u };
+        uint8_t m;
+        for (m = 0u; m < 3u; ++m) {
+            s = boot(&ctx);
+            s->mk2_flags = REWORKD_MK2_FUNC_ARMED;
+            assert(reworkd_mk2_handle_button(7u, 0x80u, modes[m], 0u) == 0u);
+            assert(s->mk2_flags == 0u);
+            assert(reworkd_mk2_handle_button(7u, 0u, modes[m], 0u) == 0u);
+            assert(s->mk2_flags == 0u);
+        }
+    }
+
+    /* FUNC held (ui_mode == 0x13) + PLAY (btn 2) + FUNC release must NOT arm. */
+    s = boot(&ctx);
+    assert(reworkd_mk2_handle_button(7u, 0x80u, 0x00u, 0u) == 0u);
+    assert((s->mk2_flags & REWORKD_MK2_FUNC_HELD) != 0u);
+    assert(reworkd_mk2_handle_button(2u, 1u, 0x13u, 0u) == 0u);
+    assert((s->mk2_flags & (REWORKD_MK2_FUNC_HELD | REWORKD_MK2_FUNC_ARMED)) == 0u);
+    assert(reworkd_mk2_handle_button(7u, 0u, 0x13u, 0u) == 0u);
+    assert((s->mk2_flags & REWORKD_MK2_FUNC_ARMED) == 0u);
+
+    /* G11-04: FUNC press (pressed != 0) while ui_mode == 0x13 and FUNC_ARMED|FUNC_HELD inside 110u
+     * window must NOT open the menu or update mk2_func_t4ms; it clears arming bits and returns 0. */
+    s = boot(&ctx);
+    ctx.sim_time_4ms = 40u;
+    s->mk2_func_t4ms = 40u;
+    s->mk2_flags = (uint8_t)(REWORKD_MK2_FUNC_ARMED | REWORKD_MK2_FUNC_COMBO | REWORKD_MK2_FUNC_HELD);
+    reworkd_sim_advance_4ms(&ctx, 10u);
+    assert(reworkd_mk2_handle_button(7u, 0x80u, 0x13u, 0u) == 0u);
+    assert(reworkd_mk2_is_open() == 0u);
+    assert(s->mk2_flags == 0u);
+    assert(s->mk2_func_t4ms == 40u);
+
+    /* G11-04 (FUNC_HELD only, FUNC_ARMED == 0): FUNC press in ui_mode == 0x13 clears HELD & preserves t4ms. */
+    s = boot(&ctx);
+    ctx.sim_time_4ms = 60u;
+    s->mk2_func_t4ms = 60u;
+    s->mk2_flags = REWORKD_MK2_FUNC_HELD;
+    reworkd_sim_advance_4ms(&ctx, 10u);
+    assert(reworkd_mk2_handle_button(7u, 0x80u, 0x13u, 0u) == 0u);
+    assert(reworkd_mk2_is_open() == 0u);
+    assert(s->mk2_flags == 0u);
+    assert(s->mk2_func_t4ms == 60u);
 }
 
 int main(void) {

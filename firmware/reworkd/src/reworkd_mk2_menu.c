@@ -693,7 +693,10 @@ REWORKD_MK2_SEC uint8_t reworkd_mk2_handle_button(uint32_t btn_idx, uint32_t pre
         return 1u;
     }
 
-    if (ui_mode != 0x00u || btn_idx != 7u) {
+    if (btn_idx != 7u ||
+        (ui_mode != 0x00u &&
+         !(pressed == 0u && ui_mode == 0x13u &&
+           (s->mk2_flags & REWORKD_MK2_FUNC_HELD) != 0u))) {
         if (ui_mode != 0x00u) {
             s->mk2_flags &= (uint8_t)(~(REWORKD_MK2_FUNC_ARMED |
                                         REWORKD_MK2_FUNC_COMBO |
@@ -761,51 +764,51 @@ REWORKD_MK2_SEC void reworkd_ui_on_main_tick(void) {
 
 REWORKD_MK2_SEC REWORKD_USED uint8_t reworkd_ui_on_touch_event(uint16_t touch_mask, uint8_t extra) {
     reworkd_sram_t *s = reworkd_sram_ptr();
+    uint16_t prev_mask;
+    uint8_t ui_mode;
 
-    if (s->magic == REWORKD_SRAM_MAGIC) {
-        uint16_t prev_mask = reworkd_plat_get_touch_shadow();
-        uint8_t ui_mode;
+    reworkd_init_lazy();
+    prev_mask = reworkd_plat_get_touch_shadow();
 
-        if ((s->mk2_flags & REWORKD_MK2_MENU_OPEN) != 0u) {
-            if ((s->mk2_flags2 & REWORKD_MK2_F2_FUNC_MENU_HELD) == 0u) {
-                reworkd_plat_set_touch_shadow(touch_mask);
-            }
-            (void)reworkd_mk2_handle_touch_ex(touch_mask, prev_mask, extra);
-            return 1u;
-        }
-
-        if (touch_mask != 0u) {
-            reworkd_mk2_note_combo(s);
-        }
-
-        ui_mode = reworkd_plat_get_ui_mode();
-        if (ui_mode == 0x00u && (s->glob_pending & REWORKD_PEND_TOUCH_LOCKOUT) != 0u) {
-            s->glob_pending &= (uint8_t)(~REWORKD_PEND_TOUCH_ACTIVE);
+    if ((s->mk2_flags & REWORKD_MK2_MENU_OPEN) != 0u) {
+        if ((s->mk2_flags2 & REWORKD_MK2_F2_FUNC_MENU_HELD) == 0u) {
             reworkd_plat_set_touch_shadow(touch_mask);
-            if (touch_mask == 0u) {
-                s->glob_pending &= (uint8_t)(~REWORKD_PEND_TOUCH_LOCKOUT);
-            }
-            return 1u;
         }
+        (void)reworkd_mk2_handle_touch_ex(touch_mask, prev_mask, extra);
+        return 1u;
+    }
 
-        if ((s->arp_cfg & REWORKD_ARP_CFG_ENABLE) != 0u ||
-            (uint8_t)(s->voice_mode - 1u) < 5u) {
-            if (ui_mode == 0x00u) {
-                if (touch_mask == prev_mask) {
-                    return 1u;
-                }
-                if (reworkd_touch_arp_ingest(touch_mask, prev_mask, ui_mode) != 0u) {
-                    reworkd_plat_set_touch_shadow(touch_mask);
-                    reworkd_plat_stock_touch_led(touch_mask);
-                    return 1u;
-                }
+    if (touch_mask != 0u) {
+        reworkd_mk2_note_combo(s);
+    }
+
+    ui_mode = reworkd_plat_get_ui_mode();
+    if (ui_mode == 0x00u && (s->glob_pending & REWORKD_PEND_TOUCH_LOCKOUT) != 0u) {
+        s->glob_pending &= (uint8_t)(~REWORKD_PEND_TOUCH_ACTIVE);
+        reworkd_plat_set_touch_shadow(touch_mask);
+        if (touch_mask == 0u) {
+            s->glob_pending &= (uint8_t)(~REWORKD_PEND_TOUCH_LOCKOUT);
+        }
+        return 1u;
+    }
+
+    if ((s->arp_cfg & REWORKD_ARP_CFG_ENABLE) != 0u ||
+        (uint8_t)(s->voice_mode - 1u) < 5u) {
+        if (ui_mode == 0x00u) {
+            if (touch_mask == prev_mask) {
+                return 1u;
+            }
+            if (reworkd_touch_arp_ingest(touch_mask, prev_mask, ui_mode) != 0u) {
+                reworkd_plat_set_touch_shadow(touch_mask);
+                reworkd_plat_stock_touch_led(touch_mask);
+                return 1u;
+            }
+        } else {
+            reworkd_ui_release_active_touch(s, prev_mask);
+            if (touch_mask != 0u) {
+                s->glob_pending |= REWORKD_PEND_TOUCH_LOCKOUT;
             } else {
-                reworkd_ui_release_active_touch(s, prev_mask);
-                if (touch_mask != 0u) {
-                    s->glob_pending |= REWORKD_PEND_TOUCH_LOCKOUT;
-                } else {
-                    s->glob_pending &= (uint8_t)(~REWORKD_PEND_TOUCH_LOCKOUT);
-                }
+                s->glob_pending &= (uint8_t)(~REWORKD_PEND_TOUCH_LOCKOUT);
             }
         }
     }
@@ -816,35 +819,34 @@ REWORKD_MK2_SEC REWORKD_USED uint8_t reworkd_ui_on_touch_event(uint16_t touch_ma
 
 REWORKD_MK2_SEC REWORKD_USED uint8_t reworkd_ui_on_button_event(uint32_t btn_idx, uint32_t pressed) {
     reworkd_sram_t *s = reworkd_sram_ptr();
+    uint8_t ui_mode;
+    uint16_t touch_mask;
+    uint8_t clr_rec = 0u;
 
-    if (s->magic == REWORKD_SRAM_MAGIC) {
-        uint8_t ui_mode = reworkd_plat_get_ui_mode();
-        uint16_t touch_mask = reworkd_plat_get_touch_shadow();
+    reworkd_init_lazy();
+    ui_mode = reworkd_plat_get_ui_mode();
+    touch_mask = reworkd_plat_get_touch_shadow();
 
-        if (reworkd_mk2_handle_button(btn_idx, pressed, ui_mode, touch_mask) != 0u) {
-            return 1u;
-        }
+    if (reworkd_mk2_handle_button(btn_idx, pressed, ui_mode, touch_mask) != 0u) {
+        return 1u;
+    }
 
-        if (pressed != 0u && (btn_idx == 7u || btn_idx == 0u || btn_idx == 1u)) {
-            reworkd_ui_release_active_touch(s, touch_mask);
-        }
+    if (pressed != 0u && (btn_idx == 7u || btn_idx == 0u || btn_idx == 1u)) {
+        reworkd_ui_release_active_touch(s, touch_mask);
     }
 
     reworkd_plat_stock_button(btn_idx, pressed);
 
-    if (s->magic == REWORKD_SRAM_MAGIC) {
-        uint8_t clr_rec = 0u;
-        if (btn_idx == 2u && reworkd_plat_is_playing() == 0u) {
-            clr_rec = 1u;
-            if ((s->arp_div & REWORKD_ARP_LATCHED_HOLD_BIT) != 0u) {
-                reworkd_arp_flush();
-            }
-        } else if (btn_idx == 3u && reworkd_plat_is_rec_armed() == 0u) {
-            clr_rec = 1u;
+    if (btn_idx == 2u && reworkd_plat_is_playing() == 0u) {
+        clr_rec = 1u;
+        if ((s->arp_div & REWORKD_ARP_LATCHED_HOLD_BIT) != 0u) {
+            reworkd_arp_flush();
         }
-        if (clr_rec != 0u) {
-            reworkd_arp_clear_rec_state();
-        }
+    } else if (btn_idx == 3u && reworkd_plat_is_rec_armed() == 0u) {
+        clr_rec = 1u;
+    }
+    if (clr_rec != 0u) {
+        reworkd_arp_clear_rec_state();
     }
 
     return 0u;

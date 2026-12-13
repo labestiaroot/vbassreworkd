@@ -7,7 +7,7 @@ on:
     branches: [main]
 
 jobs:
-  host-and-cleanroom:
+  host-asan-ubsan:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -26,6 +26,231 @@ jobs:
       - name: Run Host C11 Tests & ARM Cortex-M3 SRAM ABI Check (116 B)
         run: npm test
 
+      - name: Compile & Run All 3 C11 Suites with GCC ASan + UBSan
+        shell: bash
+        run: |
+          set -euo pipefail
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+
+          CFLAGS="-std=c11 -Wall -Wextra -Werror -pedantic -Wvla -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -DREWORKD_TARGET_HOST=1 -Ifirmware/reworkd/include -Ifirmware/hal/include"
+          HAL_SRCS=(firmware/hal/src/common/*.c firmware/hal/src/host/*.c)
+          RW_SRCS=(
+            firmware/reworkd/src/reworkd_init_glob.c
+            firmware/reworkd/src/reworkd_midi_cc.c
+            firmware/reworkd/src/reworkd_voice_arp.c
+            firmware/reworkd/src/reworkd_dsp_lfo_eg.c
+            firmware/reworkd/src/reworkd_mk2_menu.c
+            firmware/reworkd/src/reworkd_host_sim.c
+          )
+
+          OBJS=()
+          for src in "${HAL_SRCS[@]}" "${RW_SRCS[@]}"; do
+            obj="$TMP_DIR/$(basename "${src%.c}").o"
+            gcc $CFLAGS -c "$src" -o "$obj"
+            OBJS+=("$obj")
+          done
+
+          for suite in test_reworkd_host test_mk2_menu_unit test_mk2_menu_fuzz; do
+            gcc $CFLAGS "tests/${suite}.c" "${OBJS[@]}" -o "$TMP_DIR/$suite"
+            "$TMP_DIR/$suite"
+          done
+
+  arm-cortex-m3-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Zig
+        uses: mlugg/setup-zig@v2
+        with:
+          version: '0.17.1'
+
+      - name: Build HAL & Compile/Link ARM Cortex-M3 Firmware ELF
+        shell: bash
+        run: |
+          set -euo pipefail
+          node firmware/hal/build-hal.mjs
+
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+
+          CFLAGS="-target thumb-freestanding-eabi -mcpu=cortex_m3 -Oz -flto -std=c11 -Wall -Wextra -Werror -pedantic -Wvla -ffreestanding -fno-builtin -fno-exceptions -fdata-sections -ffunction-sections -DREWORKD_TARGET_TMPM330=1 -Ifirmware/reworkd/include -Ifirmware/hal/include"
+          RW_SRCS=(
+            firmware/reworkd/src/reworkd_init_glob.c
+            firmware/reworkd/src/reworkd_midi_cc.c
+            firmware/reworkd/src/reworkd_voice_arp.c
+            firmware/reworkd/src/reworkd_dsp_lfo_eg.c
+            firmware/reworkd/src/reworkd_mk2_menu.c
+            firmware/reworkd/src/reworkd_entry_tmpm330.c
+          )
+
+          OBJS=()
+          for src in "${RW_SRCS[@]}"; do
+            obj="$TMP_DIR/$(basename "${src%.c}").o"
+            zig cc $CFLAGS -c "$src" -o "$obj"
+            OBJS+=("$obj")
+          done
+
+          zig cc -target thumb-freestanding-eabi -mcpu=cortex_m3 -nostdlib \
+            -Wl,--gc-sections -Wl,-e,reworkd_entry_table -flto \
+            -T firmware/reworkd/linker/reworkd.ld \
+            "${OBJS[@]}" build/hal/tmpm330/libvolca_bass_hal_tmpm330.a \
+            -o "$TMP_DIR/reworkd.elf"
+
+          zig objcopy -O binary "$TMP_DIR/reworkd.elf" "$TMP_DIR/reworkd_cave.bin"
+
+          python3 - "$TMP_DIR/reworkd.elf" "$TMP_DIR/reworkd_cave.bin" <<'EOF'
+          import struct
+          import sys
+          from pathlib import Path
+
+          elf_path = Path(sys.argv[1])
+          cave_path = Path(sys.argv[2])
+          buf = elf_path.read_bytes()
+          cave_bytes = len(cave_path.read_bytes())
+
+          assert buf[:4] == b'\x7fELF' and buf[4] == 1 and buf[5] == 1, 'Invalid ELF32 LE'
+          e_shoff = struct.unpack_from('<I', buf, 32)[0]
+          e_shentsize, e_shnum, e_shstrndx = struct.unpack_from('<HHH', buf, 46)
+
+          shdrs = []
+          for i in range(e_shnum):
+              off = e_shoff + i * e_shentsize
+              shdrs.append(struct.unpack_from('<IIIIIIIIII', buf, off))
+
+          def read_str(str_sec, offset):
+              start = str_sec[4] + offset
+              end = buf.find(b'\x00', start, str_sec[4] + str_sec[5])
+              return buf[start:end].decode('ascii', errors='replace')
+
+          shstr = shdrs[e_shstrndx]
+          sections = {}
+          symbols = {}
+          for sh in shdrs:
+              name = read_str(shstr, sh[0])
+              sections[name] = sh[5]
+              if sh[1] == 2:
+                  str_sec = shdrs[sh[6]]
+                  for off in range(sh[4], sh[4] + sh[5], 16):
+                      st_name, st_value, st_size = struct.unpack_from('<III', buf, off)
+                      if st_name:
+                          symbols[read_str(str_sec, st_name)] = (st_value, st_size)
+
+          data_sz = sections.get('.data', 0)
+          bss_sz = sections.get('.bss', 0)
+          sram_sz = sections.get('.reworkd_sram', -1)
+          assert 0 < cave_bytes <= 10240, f'Cave {cave_bytes} > 10240 B'
+          assert data_sz == 0, f'.data must be 0, got {data_sz}'
+          assert bss_sz == 0, f'.bss must be 0, got {bss_sz}'
+          assert sram_sz == 116, f'.reworkd_sram must be 116, got {sram_sz}'
+          assert 'reworkd_touch_arp_ingest' in symbols, 'Missing reworkd_touch_arp_ingest symbol'
+
+          print(f'ARM ELF Gate PASSED: cave={cave_bytes}/10240 B, .reworkd_sram={sram_sz} B, .data={data_sz}, .bss={bss_sz}, reworkd_touch_arp_ingest={hex(symbols["reworkd_touch_arp_ingest"][0])}')
+          EOF
+
+  coverage-and-mutation:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Zig
+        uses: mlugg/setup-zig@v2
+        with:
+          version: '0.17.1'
+
+      - name: GCC Coverage Gate (>=98% lines, >=90% branches on reworkd_mk2_menu.c)
+        shell: bash
+        run: |
+          set -euo pipefail
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+
+          CFLAGS="-std=c11 -Wall -Wextra -Werror -pedantic -Wvla -O0 -DREWORKD_TARGET_HOST=1 -Ifirmware/reworkd/include -Ifirmware/hal/include"
+          HAL_SRCS=(firmware/hal/src/common/*.c firmware/hal/src/host/*.c)
+          CORE_SRCS=(
+            firmware/reworkd/src/reworkd_init_glob.c
+            firmware/reworkd/src/reworkd_midi_cc.c
+            firmware/reworkd/src/reworkd_voice_arp.c
+            firmware/reworkd/src/reworkd_dsp_lfo_eg.c
+            firmware/reworkd/src/reworkd_host_sim.c
+          )
+
+          OBJS=()
+          for src in "${HAL_SRCS[@]}" "${CORE_SRCS[@]}"; do
+            obj="$TMP_DIR/$(basename "${src%.c}").o"
+            gcc $CFLAGS -c "$src" -o "$obj"
+            OBJS+=("$obj")
+          done
+
+          gcc $CFLAGS --coverage -c firmware/reworkd/src/reworkd_mk2_menu.c -o "$TMP_DIR/reworkd_mk2_menu.o"
+          OBJS+=("$TMP_DIR/reworkd_mk2_menu.o")
+
+          for suite in test_reworkd_host test_mk2_menu_unit test_mk2_menu_fuzz; do
+            gcc $CFLAGS --coverage "tests/${suite}.c" "${OBJS[@]}" -o "$TMP_DIR/$suite"
+            "$TMP_DIR/$suite"
+          done
+
+          GCOV_OUT="$(cd "$TMP_DIR" && gcov -b -c reworkd_mk2_menu.gcda)"
+          echo "$GCOV_OUT"
+
+          python3 - "$GCOV_OUT" <<'EOF'
+          import re
+          import sys
+
+          text = sys.argv[1]
+          blocks = text.split('\n\n')
+          target = next((b for b in blocks if 'reworkd_mk2_menu.c' in b), None)
+          assert target is not None, 'Missing gcov block for reworkd_mk2_menu.c'
+
+          m_lines = re.search(r'Lines executed:([0-9.]+)% of (\d+)', target)
+          m_br_exec = re.search(r'Branches executed:([0-9.]+)% of (\d+)', target)
+          m_br_taken = re.search(r'Taken at least once:([0-9.]+)% of (\d+)', target)
+          assert m_lines and m_br_exec and m_br_taken, f'Failed to parse gcov metrics:\n{target}'
+
+          lines_pct = float(m_lines.group(1))
+          br_exec_pct = float(m_br_exec.group(1))
+          br_taken_pct = float(m_br_taken.group(1))
+
+          assert lines_pct >= 98.0, f'Lines executed {lines_pct}% < 98.0%'
+          assert br_exec_pct >= 90.0, f'Branches executed {br_exec_pct}% < 90.0%'
+          assert br_taken_pct >= 90.0, f'Branches taken {br_taken_pct}% < 90.0%'
+          print(f'Coverage Gate PASSED: lines={lines_pct}%, branches_exec={br_exec_pct}%, branches_taken={br_taken_pct}%')
+          EOF
+
+      - name: Mutation Testing Gate (108/108 non-equivalent mutants killed)
+        run: node tests/run-mutation-check.mjs
+
+  cleanroom-and-optional-unicorn:
+    runs-on: ubuntu-latest
+    env:
+      HAS_ROM: ${{ secrets.VOLCA_V102_B64 != '' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Zig
+        uses: mlugg/setup-zig@v2
+        with:
+          version: '0.17.1'
+
       - name: CLI & Python Syntax Check
         run: |
           node scripts/build-reworkd.mjs --help
@@ -41,8 +266,30 @@ jobs:
             echo "$BAD_FILES"
             exit 1
           fi
-          if git grep -nE 'volca-bass-atlas|ROOT22|C:\\Users' -- . ':!.github/workflows/ci.yml'; then
+          if git grep -nE 'volca-bass-atlas|ROOT22|C:\\Users|projects/|knowledge-vault/' -- . ':!.github/workflows/ci.yml'; then
             echo "ERROR: Forbidden workspace/proprietary references found in tracked files."
             exit 1
           fi
+          if grep -nE '0x[0-9a-fA-F]+' README.md; then
+            echo "ERROR: Raw hex addresses found in README.md."
+            exit 1
+          fi
           echo "Clean-room hygiene check PASSED."
+
+      - name: Optional Real-Silicon Unicorn E2E (if VOLCA_V102_B64 secret configured)
+        if: env.HAS_ROM == 'true'
+        env:
+          VOLCA_V102_B64: ${{ secrets.VOLCA_V102_B64 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          TMP_ROM_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_ROM_DIR"' EXIT
+          python3 - "$TMP_ROM_DIR/v102.bin" <<'EOF'
+          import base64, os, sys
+          from pathlib import Path
+          Path(sys.argv[1]).write_bytes(base64.b64decode(os.environ['VOLCA_V102_B64'].strip()))
+          EOF
+          python3 -m pip install --quiet unicorn
+          node scripts/build-reworkd.mjs --input "$TMP_ROM_DIR/v102.bin" --skip-wav --out-dir "$TMP_ROM_DIR/out"
+          python3 tests/test_cortex_m3_unicorn.py --bin "$TMP_ROM_DIR/out/volca_bass_reworkd.bin" --json

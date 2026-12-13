@@ -120,13 +120,13 @@ REWORKD_DSP_SEC uint32_t reworkd_dsp_isr_fast(uint32_t raw_filter_pwm) {
     }
 
     if (cut_depth > 0u) {
-        int32_t lfo_delta = ((int32_t)lfo_val * (int32_t)cut_depth) << 7;
+        int32_t lfo_delta = ((int32_t)lfo_val * (int32_t)cut_depth) * 128;
         total += lfo_delta;
     }
 
     /* CC 74 Filter Cutoff override (bit 7 = 0x80 means pot-follow bypass) */
     if ((s->cutoff_cc74 & 0x80u) == 0u) {
-        int32_t cc74_bias = ((int32_t)(s->cutoff_cc74 & 0x7Fu) - 64) << 16;
+        int32_t cc74_bias = ((int32_t)(s->cutoff_cc74 & 0x7Fu) - 64) * 65536;
         total += cc74_bias;
     }
 
@@ -134,7 +134,7 @@ REWORKD_DSP_SEC uint32_t reworkd_dsp_isr_fast(uint32_t raw_filter_pwm) {
     {
         int32_t amp_mod = 0;
         if (s->lfo_amp_depth > 0u) {
-            amp_mod += ((int32_t)lfo_val * (int32_t)s->lfo_amp_depth) << 6;
+            amp_mod += ((int32_t)lfo_val * (int32_t)s->lfo_amp_depth) * 64;
         }
         reworkd_plat_set_dsp_vca_mod(amp_mod);
     }
