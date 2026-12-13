@@ -59,7 +59,7 @@ Get-FileHash .\volca_bass_reworkd_v2.0.wav -Algorithm SHA256
 ## 3. Verify It Worked (`POWER + REC` -> `2.00` / `P0.08`)
 
 1. Hold **`REC`** while powering the Volca Bass **ON** (**`POWER + REC`**).
-2. Confirm the 7-segment display alternates **`2.00`** (REWORKD firmware) and **`P0.08`** (intact stock `PSoC 1` touch controller).
+2. Confirm the 7-segment display alternates **`2.00`** (REWORKD firmware) and **`P0.08`** (intact stock touch controller).
 3. Power off and turn on normally! Your Volca Bass boots with stock behavior until you enable mk2 features in **`FUNC + Power`** (`Steps 9..16`, press **`REC`** to save).
 
 > [!NOTE]
@@ -118,8 +118,8 @@ volca_fw_encode -n Bass -v 2.00 <local-patched-image>
 ### Automatic Build Guardrails
 Before outputting your local updater, `build-reworkd.mjs` automatically verifies:
 - Valid Korg Volca Bass baseline `v1.02` image and `2.00` version header
-- Code and SRAM overlay bounds stay strictly within free headroom
-- Exact SHA-256 preservation of the Cypress `PSoC 1` sub-MCU image (`P0.08`)
+- Patched firmware image stays strictly within safe memory bounds
+- Exact preservation of the stock touch-controller firmware (`P0.08`)
 - Downgrade lock unlocked for one-cable return to stock `v1.02`
 - Bit-exact round-trip verification (`roundTripMatch: true`) when `volca_fw_encode` and `volca_fw_decode` are available
 

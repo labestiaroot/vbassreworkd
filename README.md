@@ -11,7 +11,7 @@
 [![Downgrade: Reversible to v1.02](https://img.shields.io/badge/Downgrade-Reversible_to_v1.02-1f6feb?style=flat-square)](./FLASHING.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-6e7681?style=flat-square)](./LICENSE)
 
-[⚡ Flash in 3 Minutes](#-flash-in-3-minutes) · [✨ What It Unlocks](#-what-it-unlocks) · [🎛️ Mk2 Menu Pro](#-live-mk2-menu-pro-double-tap-func) · [📖 User Guide](./USAGE.md) · [🎹 MIDI Map](./MIDI-MAP.md) · [⚠️ Disclaimer](./DISCLAIMER.md)
+[⚡ Flash in 3 Minutes](#-flash-in-3-minutes) · [✨ What It Unlocks](#-what-it-unlocks) · [🎛️ Mk2 Menu Pro](#-live-mk2-menu-pro-double-tap-func) · [📖 User Guide](./USAGE.md) · [🎹 MIDI Implementation](./MIDI-MAP.md) · [⚠️ Disclaimer](./DISCLAIMER.md)
 
 </div>
 
@@ -102,7 +102,7 @@ Need full troubleshooting tips or step-by-step downgrade instructions back to `v
 | **16-Key Capacitive Touch Strip + Anti-Stuck & `STEP REC` Hardening** | **✅ Verified Live on Hardware** | Includes `FUNC + pad` and live `OCTAVE` shift anti-stuck note release plus 100% stock `STEP REC` passthrough. |
 | **Built-in Arpeggiator (`Latch-on-Play`, `Arp-Rec-16`)** | **✅ Verified Live on Hardware** | Live touch arpeggiator, Latch-on-Play (holds while `PLAY` runs, auto-flushes on stop), and 16-step auto-disarming capture verified. |
 | **`Poly3` 3-Voice Paraphonic Touch Play** | **✅ Verified Live on Hardware** | Live 3-voice chords from the touch strip with Single-Trigger physical VCO gate unmuting and front-panel VCO group preservation. |
-| **Live Mk2 Menu Pro (`Double-Tap FUNC`) & Per-Memory `M1..M8` Save** | **🧪 Emulator-Verified (`11/11` Real-Silicon Unicorn + `32` Host Suites) · Ready for Live Hardware Test** | Cold-boot-ready `440 ms` `Double-Tap FUNC` (de-stubbed real-silicon UI/LED/7-segment/Flash state transitions verified), Staged Draft, Bar-End Apply (including reopen-pending commit & sustained-note preservation), `STEP MODE` resetting `1.5 s` debounce (`LIoF` preserves queued apply), Dual `FUNC` (Stock Passthrough, Literal Undo, and `FUNC+PLAY`/`REC` clean exit), `MEMORY` (`rLd ` entry-state reload, `----` disabled on `1..8`, `I M1..M8` sound-only import), clean post-exit LED/`STEP MODE`/`REC` & timed 7-seg restoration, Slot 1 RAM preservation across `REC` Flash save, touch paraphonic semantics, and `PLAY`/`REC` Per-Memory Save verified in ARM Cortex-M3 emulation & C11 host simulation (`ASan+UBSan` clean); awaiting live hardware confirmation. |
+| **Live Mk2 Menu Pro (`Double-Tap FUNC`) & Per-Memory `M1..M8` Save** | **🧪 Emulator-Verified (`11/11` Unicorn + `32` Host Suites) · Ready for Live Hardware Test** | Cold-boot-ready `440 ms` `Double-Tap FUNC` (UI, LED, 7-segment, and Flash state transitions verified in emulation), Staged Draft, Bar-End Apply (including reopen-pending commit & sustained-note preservation), `STEP MODE` resetting `1.5 s` debounce (`LIoF` preserves queued apply), Dual `FUNC` (Stock Passthrough, Literal Undo, and `FUNC+PLAY`/`REC` clean exit), `MEMORY` (`rLd ` entry-state reload, `----` disabled on `1..8`, `I M1..M8` sound-only import), clean post-exit LED/`STEP MODE`/`REC` & timed 7-seg restoration, Slot 1 memory preservation across `REC` saves, touch paraphonic semantics, and `PLAY`/`REC` Per-Memory Save verified in emulation; awaiting live hardware confirmation. |
 | **External MIDI DIN IN / OUT & MIDI-Driven Features** | **🧪 Emulator-Verified · `UNTESTED LIVE`** | **NOT yet tested on physical hardware MIDI DIN.** Validated in C11 simulation + Unicorn ARM Cortex-M3 emulation only. Covers `Multi-3Ch`, extended MIDI CCs (`CC 1, 14–26, 31, 46, 70–119`), `Program Change 0–15`, External `24 PPQN` MIDI Clock sync, `MIDI TX Echo`, Split Dual ADSR via CC, `LFO 2.0` via CC, and Analog Drift via CC. |
 
 > [!CAUTION]
@@ -137,11 +137,10 @@ npm test
 python tests/test_cortex_m3_unicorn.py --json
 ```
 
-### Verification Summary & Resource Budgets
-- **ARM Cortex-M3 Memory Budgets (`-Oz -flto`):** **`10,132 / 10,240 B`** Flash cave used (**`108 B` free**: `9,456 B` code, `72 B` entry stubs, `604 B` read-only data; `0 B` mutable static data / BSS) and exact **`116 B` SRAM** (`984 B` MSP stack preserved).
-- **ARM Cortex-M3 Binary Emulation:** **`11/11`** Real-Silicon Unicorn scenarios (de-stubbed stock button, LED, 7-segment display, and Flash compaction routines, `14/14` Mk2 Menu Pro bad-path sub-scenarios including cold-boot `Double-Tap FUNC` and `FUNC + pad` outside menu, plus `5/5` post-exit LED, timed 7-segment overlay, Flash Slot 1 preservation, and touch-mode checks), bounded DSP ISR (`<= 36` instructions vs. `45` limit), `0` Flash writes, `0` out-of-overlay SRAM writes, `minSp` safely above the stack guard, and an untouched Cypress `PSoC 1` touch controller image (`P0.08`).
-- **Mk2 Menu Pro Test Pyramid:** **L1** unit (`8` suites, `2,802` checks) · **L2** host-sim integration (`32` suites) + strict GCC `ASan+UBSan` (`0` errors) + `36/36` repository checks · **L2b** deterministic fuzzing (`5,000` sequences, `120,372` events, `66,526,337` invariant checks) · **L3** Real-Silicon Unicorn Thumb-2 E2E (`11/11` scenarios) · **L4** mutation testing (**`108/108`** non-equivalent mutants killed, `0` survived, `2` justified equivalents; **`100.00%`** of `534` lines and **`100.00%`** of `316` branches executed, **`98.42%`** branches taken on menu logic).
-- Full engineering ledger, test pyramid details, and known limitations are documented in [`EMULATION-REPORT.md`](./EMULATION-REPORT.md).
+### Verification Summary & Technical Ledger
+- **Memory Budgets & Binary Emulation:** Strict code and live-memory budgets, **`11/11`** ARM Cortex-M3 binary emulation scenarios (covering `14/14` Mk2 Menu Pro bad-path checks and `5/5` post-exit LED/7-segment/Slot-1/touch checks), bounded audio-engine timing, zero unintended writes, and an intact stock touch-controller image (`P0.08`).
+- **Mk2 Menu Pro Test Pyramid:** **L1** unit (`8` suites, `2,802` checks) · **L2** host-sim integration (`32` suites) + sanitizer checks (`0` errors) + `36/36` repository checks · **L2b** deterministic fuzzing (`5,000` sequences, `120,372` events, `66,526,337` invariant checks) · **L3** Thumb-2 E2E emulation (`11/11` scenarios) · **L4** mutation testing (**`108/108`** non-equivalent mutants killed, `0` survived).
+- Full engineering ledger, memory budgets, test pyramid details, and known limitations are documented in [`EMULATION-REPORT.md`](./EMULATION-REPORT.md).
 
 </details>
 
@@ -153,7 +152,7 @@ python tests/test_cortex_m3_unicorn.py --json
 | :--- | :--- |
 | [**`USAGE.md`**](./USAGE.md) | 5-minute jam recipes (no MIDI needed!), Live Mk2 Menu Pro (`Double-Tap FUNC`, Staged Draft, Bar-End Apply, `STEP MODE`, Dual `FUNC`, `MEMORY` `rLd`/`----`/`I M1..M8`, Per-Memory `M1..M8`), Global Menu `Steps 1–16`, 7 Voice Modes, Arpeggiator (`Arp-Rec-16`), Dual ADSR, and LFO 2.0 |
 | [**`FLASHING.md`**](./FLASHING.md) | Before-you-start checklist, 3-minute `SYNC IN` flashing, `POWER + REC` check (`2.00` / `P0.08`), returning to stock `v1.02`, BYO-ROM build, and troubleshooting |
-| [**`MIDI-MAP.md`**](./MIDI-MAP.md) | Complete 1:1 MIDI CC reference (`48` `REWORKD` CCs + stock CCs), `Program Change 0–15`, and Global Menu flags *(MIDI DIN `UNTESTED LIVE`)* |
+| [**`MIDI-MAP.md` (MIDI Implementation)**](./MIDI-MAP.md) | Complete Korg-style MIDI Implementation Chart, all `48` `REWORKD` CCs + stock CCs, `Program Change 0–15`, and Global Menu `Steps 1–16` *(MIDI DIN `UNTESTED LIVE`)* |
 | [**`DISCLAIMER.md`**](./DISCLAIMER.md) | Full legal disclaimer, bricking risk notice, and clean-room binary policy (**EN + ES**) |
-| [**`EMULATION-REPORT.md`**](./EMULATION-REPORT.md) | Detailed hardware vs. emulator test ledger, Test Pyramid (`L1..L4`), memory budgets (`116 B` SRAM, `10,132 / 10,240 B` cave), known limitations, and Real-Silicon Unicorn Cortex-M3 verification results |
+| [**`EMULATION-REPORT.md`**](./EMULATION-REPORT.md) | Detailed hardware vs. emulator test ledger, Test Pyramid (`L1..L4`), memory budgets, known limitations, and hardware emulation verification results |
 | [**`LICENSE`**](./LICENSE) | MIT License with explicit hardware damage/bricking exclusion |
