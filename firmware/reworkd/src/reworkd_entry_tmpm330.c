@@ -25,7 +25,6 @@ typedef void     (*fn_v_u16_u8_t)(uint16_t, uint8_t);
 #define STOCK_FUN_00001848   STOCK_FN(0x00001848u, fn_v_u32_u32_u32_t)
 #define STOCK_FUN_00001BCC   STOCK_FN(0x00001BCCu, fn_v_u32_t)
 #define STOCK_FUN_000024EC   STOCK_FN(0x000024ECu, fn_v_v_t)
-#define STOCK_FUN_00002FB4   STOCK_FN(0x00002FB4u, fn_v_v_t)
 #define STOCK_FUN_000030E8   STOCK_FN(0x000030E8u, fn_v_v_t)
 #define STOCK_FUN_000032D0   STOCK_FN(0x000032D0u, fn_v_v_t)
 #define STOCK_FUN_00003F8C   STOCK_FN(0x00003F8Cu, fn_v_v_t)
@@ -38,7 +37,6 @@ typedef void     (*fn_v_u16_u8_t)(uint16_t, uint8_t);
 #define STOCK_FUN_00005594   STOCK_FN(0x00005594u, fn_v_v_t)
 #define STOCK_FUN_000057CC   STOCK_FN(0x000057CCu, fn_v_v_t)
 #define STOCK_FUN_00005930   STOCK_FN(0x00005930u, fn_v_v_t)
-#define STOCK_FUN_00006230   STOCK_FN(0x00006230u, fn_v_v_t)
 #define STOCK_FUN_00007080   STOCK_FN(0x00007080u, fn_v_u32_t)
 #define STOCK_FUN_00007230   STOCK_FN(0x00007230u, fn_v_v_t)
 #define STOCK_FUN_000074A8   STOCK_FN(0x000074A8u, fn_u32_v_t)
@@ -236,17 +234,6 @@ REWORKD_TEXT_SEC void reworkd_plat_write_step_vel(uint8_t step_idx, uint8_t vel)
 REWORKD_TEXT_SEC uint8_t reworkd_plat_read_step_vel(uint8_t step_idx) {
     const vb_pattern_slot_t *slot = (const vb_pattern_slot_t *)REWORKD_RAM_ACTIVE_PAT_ADDR;
     return vb_flash_pattern_get_step_vel(slot, step_idx);
-}
-
-REWORKD_TEXT_SEC void reworkd_plat_seq_transport(uint8_t cmd) {
-    if (cmd == 1u) {
-        STOCK_FUN_00002FB4();
-    } else if (cmd == 2u) {
-        volatile uint8_t *synth = (volatile uint8_t *)REWORKD_RAM_SYNTH_STATE_ADDR;
-        if (synth[0x60u] != 0u) {
-            STOCK_FUN_00006230();
-        }
-    }
 }
 
 REWORKD_TEXT_SEC void reworkd_plat_restore_panel_leds(void) {

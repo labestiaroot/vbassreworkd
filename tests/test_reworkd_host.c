@@ -896,7 +896,8 @@ static void test_latch_on_play_arp_rec_16_and_bughunt_guards(void) {
     assert((s->arp_cfg & REWORKD_ARP_CFG_LATCH) == 0u);
     assert(strcmp(ctx.last_7seg, "Ltc1") != 0);
 
-    /* 3. Arp-Rec-16 (Auto-start + 16-step auto-disarm + flush) */
+    /* 3. Wave 2 SoD: removed Arp-Rec-16 auto-start / 16-step auto-disarm+flush.
+     * (a) Stopped + REC armed + touch does NOT force-start PLAY. */
     reworkd_sim_init(&ctx, 0u);
     s = reworkd_sim_get_sram();
     ctx.seq_playing = 0u;
@@ -909,47 +910,44 @@ static void test_latch_on_play_arp_rec_16_and_bughunt_guards(void) {
     assert(reworkd_arp_step_ticks_for_current() == 6u);
 
     assert(reworkd_sim_touch_update(0x0001u) == 1u);
-    assert(ctx.seq_playing == 1u);
-    assert(ctx.seq_play_start_count == 1u);
+    assert(ctx.seq_playing == 0u);
     assert(ctx.seq_rec_armed == 1u);
-    assert((s->glob_pending & REWORKD_PEND_ARP_REC_ACTIVE) != 0u);
-    assert(((s->arp_dir_oct & REWORKD_ARP_REC_STEPS_MASK) >> REWORKD_ARP_REC_STEPS_SHIFT) == 1u);
-
-    for (tick = 0u; tick < 84u; ++tick) {
-        reworkd_arp_ppqn_tick();
-    }
+    assert(s->arp_count == 1u);
+    assert((s->glob_pending & 0x04u) == 0u);
+    assert(reworkd_sim_touch_update(0x0000u) == 1u);
+    assert(ctx.seq_playing == 0u);
     assert(ctx.seq_rec_armed == 1u);
-    assert(ctx.seq_rec_stop_count == 0u);
-    assert(((s->arp_dir_oct & REWORKD_ARP_REC_STEPS_MASK) >> REWORKD_ARP_REC_STEPS_SHIFT) == 15u);
-
-    for (tick = 0u; tick < 6u; ++tick) {
-        reworkd_arp_ppqn_tick();
-    }
-    assert(ctx.seq_rec_armed == 0u);
-    assert(ctx.seq_rec_stop_count == 1u);
-    assert((s->glob_pending & REWORKD_PEND_ARP_REC_ACTIVE) == 0u);
-    assert((s->arp_dir_oct & REWORKD_ARP_REC_STEPS_MASK) == 0u);
     assert(s->arp_count == 0u);
 
-    /* Early manual disarm at step 5 clears REWORKD_PEND_ARP_REC_ACTIVE + step counter */
+    /* (b) Playing + Latch ON + 3-note chord latched + REC armed keeps
+     * arpeggiating past 16 steps (20 steps / 120 ticks) without disarming
+     * REC and without flushing the latched notes. */
     reworkd_sim_init(&ctx, 0u);
     s = reworkd_sim_get_sram();
-    ctx.seq_playing = 0u;
+    ctx.seq_playing = 1u;
     ctx.seq_rec_armed = 1u;
     ctx.touch_octave = 2u;
     ctx.ui_mode = 0x00u;
     reworkd_sim_midi_cc(0u, REWORKD_CC_ARP_ENABLE, 127u);
+    reworkd_sim_midi_cc(0u, REWORKD_CC_ARP_LATCH, 127u);
     reworkd_sim_midi_cc(0u, REWORKD_CC_ARP_MODE, 0u);
     reworkd_sim_midi_cc(0u, REWORKD_CC_ARP_DIV, 64u);
-    assert(reworkd_sim_touch_update(0x0001u) == 1u);
-    for (tick = 0u; tick < 24u; ++tick) {
+    assert((s->arp_cfg & REWORKD_ARP_CFG_LATCH) != 0u);
+    reworkd_arp_note_on(48u, 100u);
+    reworkd_arp_note_on(52u, 100u);
+    reworkd_arp_note_on(55u, 100u);
+    reworkd_arp_note_off(48u);
+    reworkd_arp_note_off(52u);
+    reworkd_arp_note_off(55u);
+    assert(s->arp_count == 3u);
+    assert((s->arp_div & REWORKD_ARP_LATCHED_HOLD_BIT) != 0u);
+    for (tick = 0u; tick < 120u; ++tick) {
         reworkd_arp_ppqn_tick();
     }
-    assert(((s->arp_dir_oct & REWORKD_ARP_REC_STEPS_MASK) >> REWORKD_ARP_REC_STEPS_SHIFT) == 5u);
-    ctx.seq_rec_armed = 0u;
-    reworkd_arp_ppqn_tick();
-    assert((s->glob_pending & REWORKD_PEND_ARP_REC_ACTIVE) == 0u);
-    assert((s->arp_dir_oct & REWORKD_ARP_REC_STEPS_MASK) == 0u);
+    assert(ctx.seq_rec_armed == 1u);
+    assert(s->arp_count == 3u);
+    assert((s->arp_div & REWORKD_ARP_LATCHED_HOLD_BIT) != 0u);
+    assert((s->glob_pending & 0x04u) == 0u);
 
     /* 4. BugHunt #2 (Live OCTAVE shift while holding key) */
     reworkd_sim_init(&ctx, 0u);
@@ -2690,7 +2688,7 @@ static void test_mk2_ui_events_outside_menu_arp_poly_lockout_and_transport(void)
     assert(s->vco_notes[0] == REWORKD_NOTE_NONE && s->vco_notes[1] == REWORKD_NOTE_NONE);
     assert((s->glob_pending & REWORKD_PEND_TOUCH_LOCKOUT) != 0u);
 
-    /* F: PLAY press with the transport stopped flushes a latched arp hold and clears REC state. */
+    /* F: PLAY press with the transport stopped flushes a latched arp hold. */
     s = mk2_boot(&ctx, 1u);
     reworkd_sim_midi_cc(0u, REWORKD_CC_ARP_ENABLE, 127u);
     reworkd_arp_toggle_latch_ui();
@@ -2698,26 +2696,37 @@ static void test_mk2_ui_events_outside_menu_arp_poly_lockout_and_transport(void)
     reworkd_arp_note_off(60u);
     assert((s->arp_div & REWORKD_ARP_LATCHED_HOLD_BIT) != 0u);
     assert(s->arp_count == 1u);
-    s->glob_pending |= REWORKD_PEND_ARP_REC_ACTIVE;
-    s->arp_dir_oct = (uint8_t)((s->arp_dir_oct & ~REWORKD_ARP_REC_STEPS_MASK) | 0x30u);
+    ctx.seq_rec_armed = 1u;
     assert(reworkd_sim_button(2u, 1u) == 0u); /* still playing: nothing flushed */
     assert(s->arp_count == 1u);
-    assert((s->glob_pending & REWORKD_PEND_ARP_REC_ACTIVE) != 0u);
+    assert((s->arp_div & REWORKD_ARP_LATCHED_HOLD_BIT) != 0u);
+    assert(ctx.seq_rec_armed == 1u);
     ctx.seq_playing = 0u;
     assert(reworkd_sim_button(2u, 1u) == 0u);
     assert(s->arp_count == 0u);
     assert((s->arp_div & REWORKD_ARP_LATCHED_HOLD_BIT) == 0u);
-    assert((s->glob_pending & REWORKD_PEND_ARP_REC_ACTIVE) == 0u);
-    assert((s->arp_dir_oct & REWORKD_ARP_REC_STEPS_MASK) == 0u);
+    assert(ctx.seq_rec_armed == 1u);
 
-    /* G: REC press: rec still armed => REC state kept; rec disarmed => cleared. */
-    s->glob_pending |= REWORKD_PEND_ARP_REC_ACTIVE;
+    /* G: REC button passes cleanly to stock without touching arp latch state. */
+    s = mk2_boot(&ctx, 1u);
+    reworkd_sim_midi_cc(0u, REWORKD_CC_ARP_ENABLE, 127u);
+    reworkd_arp_toggle_latch_ui();
+    reworkd_arp_note_on(60u, 100u);
+    reworkd_arp_note_off(60u);
+    assert(s->arp_count == 1u);
+    assert((s->arp_div & REWORKD_ARP_LATCHED_HOLD_BIT) != 0u);
     ctx.seq_rec_armed = 1u;
+    ctx.stock_button_count = 0u;
     assert(reworkd_sim_button(3u, 1u) == 0u);
-    assert((s->glob_pending & REWORKD_PEND_ARP_REC_ACTIVE) != 0u);
+    assert(ctx.stock_button_count == 1u);
+    assert(s->arp_count == 1u);
+    assert((s->arp_div & REWORKD_ARP_LATCHED_HOLD_BIT) != 0u);
+    assert(ctx.seq_rec_armed == 1u);
     ctx.seq_rec_armed = 0u;
     assert(reworkd_sim_button(3u, 1u) == 0u);
-    assert((s->glob_pending & REWORKD_PEND_ARP_REC_ACTIVE) == 0u);
+    assert(ctx.stock_button_count == 2u);
+    assert(s->arp_count == 1u);
+    assert((s->arp_div & REWORKD_ARP_LATCHED_HOLD_BIT) != 0u);
 }
 
 static void test_mk2_selective_voice_flush_only_on_structural_change(void) {

@@ -46,8 +46,6 @@ typedef struct reworkd_sim_ctx {
     uint32_t              mem_load_count;
     uint32_t              stock_button_count;
     uint32_t              stock_touch_count;
-    uint32_t              seq_play_start_count;
-    uint32_t              seq_rec_stop_count;
     uint32_t              flash_commit_count;
     uint32_t              all_notes_off_count;
     uint32_t              apo_reset_count;

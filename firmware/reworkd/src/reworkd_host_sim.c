@@ -244,25 +244,6 @@ uint8_t reworkd_plat_is_playing(void) {
     return (g_sim_ctx != NULL && g_sim_ctx->seq_playing != 0u) ? 1u : 0u;
 }
 
-uint8_t reworkd_plat_is_rec_armed(void) {
-    return (g_sim_ctx != NULL && g_sim_ctx->seq_rec_armed != 0u) ? 1u : 0u;
-}
-
-void reworkd_plat_seq_transport(uint8_t cmd) {
-    if (g_sim_ctx == NULL) {
-        return;
-    }
-    if (cmd == 1u) {
-        g_sim_ctx->seq_playing = 1u;
-        g_sim_ctx->seq_play_start_count += 1u;
-    } else if (cmd == 2u) {
-        if (g_sim_ctx->seq_rec_armed != 0u) {
-            g_sim_ctx->seq_rec_armed = 0u;
-            g_sim_ctx->seq_rec_stop_count += 1u;
-        }
-    }
-}
-
 uint8_t reworkd_plat_now_4ms(void) {
     return (g_sim_ctx != NULL) ? g_sim_ctx->sim_time_4ms : 0u;
 }

@@ -87,12 +87,6 @@ static REWORKD_ARP_SEC uint8_t reworkd_clamp_note_i32(int32_t note) {
     return (uint8_t)note;
 }
 
-REWORKD_ARP_SEC REWORKD_NOINLINE void reworkd_arp_clear_rec_state(void) {
-    reworkd_sram_t *s = reworkd_sram_ptr();
-    s->glob_pending &= (uint8_t)(~REWORKD_PEND_ARP_REC_ACTIVE);
-    s->arp_dir_oct &= (uint8_t)(~REWORKD_ARP_REC_STEPS_MASK);
-}
-
 static REWORKD_ARP_SEC uint8_t reworkd_any_vco_active(const reworkd_sram_t *s) {
     return (s->vco_notes[0] != REWORKD_NOTE_NONE ||
             s->vco_notes[1] != REWORKD_NOTE_NONE ||
@@ -251,7 +245,6 @@ static REWORKD_ARP_SEC void reworkd_arp_fire_step(reworkd_sram_t *s) {
     uint8_t step_ticks;
     uint8_t vel;
     uint8_t base_ch;
-    uint8_t rec_active_now = 0u;
 
     if (s->arp_count == 0u) {
         return;
@@ -266,14 +259,6 @@ static REWORKD_ARP_SEC void reworkd_arp_fire_step(reworkd_sram_t *s) {
 
     if (vel == 0u) {
         vel = 100u;
-    }
-
-    if (reworkd_plat_is_playing() != 0u && reworkd_plat_is_rec_armed() != 0u) {
-        if ((s->glob_pending & REWORKD_PEND_ARP_REC_ACTIVE) == 0u) {
-            s->glob_pending |= REWORKD_PEND_ARP_REC_ACTIVE;
-            s->arp_dir_oct &= (uint8_t)(~REWORKD_ARP_REC_STEPS_MASK);
-        }
-        rec_active_now = 1u;
     }
 
     reworkd_arp_emit_active_off(s);
@@ -299,20 +284,6 @@ static REWORKD_ARP_SEC void reworkd_arp_fire_step(reworkd_sram_t *s) {
     }
 
     s->arp_step_idx = (uint8_t)(((uint16_t)s->arp_step_idx + 1u) % cycle);
-
-    if (rec_active_now != 0u) {
-        uint8_t done_steps = (uint8_t)(((s->arp_dir_oct & REWORKD_ARP_REC_STEPS_MASK) >>
-                                        REWORKD_ARP_REC_STEPS_SHIFT) + 1u);
-        if (done_steps >= 16u) {
-            reworkd_arp_clear_rec_state();
-            reworkd_plat_seq_transport(2u);
-            reworkd_arp_flush();
-        } else {
-            s->arp_dir_oct = (uint8_t)((s->arp_dir_oct & (uint8_t)(~REWORKD_ARP_REC_STEPS_MASK)) |
-                                       ((done_steps << REWORKD_ARP_REC_STEPS_SHIFT) &
-                                        REWORKD_ARP_REC_STEPS_MASK));
-        }
-    }
 }
 
 static REWORKD_ARP_SEC void reworkd_arp_start_from_zero(reworkd_sram_t *s) {
@@ -464,10 +435,6 @@ REWORKD_ARP_SEC void reworkd_arp_ppqn_tick(void) {
 
     reworkd_init_lazy();
 
-    if ((s->glob_pending & REWORKD_PEND_ARP_REC_ACTIVE) != 0u &&
-        (reworkd_plat_is_playing() == 0u || reworkd_plat_is_rec_armed() == 0u)) {
-        reworkd_arp_clear_rec_state();
-    }
     if ((s->arp_div & REWORKD_ARP_LATCHED_HOLD_BIT) != 0u &&
         reworkd_plat_is_playing() == 0u) {
         reworkd_arp_flush();
@@ -879,11 +846,6 @@ REWORKD_ARP_SEC REWORKD_NOINLINE_USED uint8_t reworkd_touch_arp_ingest(uint16_t 
 
     pressed = (uint16_t)(touch_mask & (uint16_t)(~prev_mask));
     released = (uint16_t)(prev_mask & (uint16_t)(~touch_mask));
-
-    if (arp_on != 0u && pressed != 0u &&
-        reworkd_plat_is_playing() == 0u && reworkd_plat_is_rec_armed() != 0u) {
-        reworkd_plat_seq_transport(1u);
-    }
 
     reworkd_touch_emit_mask(released, oct, arp_on, base_ch, 0u);
     reworkd_touch_emit_mask(pressed, oct, arp_on, base_ch, 1u);

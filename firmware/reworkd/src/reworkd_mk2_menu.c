@@ -821,7 +821,6 @@ REWORKD_MK2_SEC REWORKD_USED uint8_t reworkd_ui_on_button_event(uint32_t btn_idx
     reworkd_sram_t *s = reworkd_sram_ptr();
     uint8_t ui_mode;
     uint16_t touch_mask;
-    uint8_t clr_rec = 0u;
 
     reworkd_init_lazy();
     ui_mode = reworkd_plat_get_ui_mode();
@@ -838,15 +837,9 @@ REWORKD_MK2_SEC REWORKD_USED uint8_t reworkd_ui_on_button_event(uint32_t btn_idx
     reworkd_plat_stock_button(btn_idx, pressed);
 
     if (btn_idx == 2u && reworkd_plat_is_playing() == 0u) {
-        clr_rec = 1u;
         if ((s->arp_div & REWORKD_ARP_LATCHED_HOLD_BIT) != 0u) {
             reworkd_arp_flush();
         }
-    } else if (btn_idx == 3u && reworkd_plat_is_rec_armed() == 0u) {
-        clr_rec = 1u;
-    }
-    if (clr_rec != 0u) {
-        reworkd_arp_clear_rec_state();
     }
 
     return 0u;

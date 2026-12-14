@@ -74,7 +74,6 @@ void     reworkd_plat_load_pattern(uint8_t program_idx_0_15);
 void     reworkd_plat_set_active_step_mask(uint16_t group_clear_mask, uint16_t group_set_bits);
 void     reworkd_plat_write_step_vel(uint8_t step_idx, uint8_t vel);
 uint8_t  reworkd_plat_read_step_vel(uint8_t step_idx);
-void     reworkd_plat_seq_transport(uint8_t cmd);
 void     reworkd_plat_set_func_led_blink(uint8_t enable);
 void     reworkd_plat_set_step_mode_led(uint8_t on);
 void     reworkd_plat_set_step_leds(uint16_t mask16);
@@ -96,9 +95,6 @@ static inline void reworkd_plat_set_dsp_vca_mod(int32_t amp_offset) {
 }
 static inline uint8_t reworkd_plat_is_playing(void) {
     return (*(volatile const uint8_t *)(REWORKD_RAM_SYNTH_STATE_ADDR + 0x64u) != 0u) ? 1u : 0u;
-}
-static inline uint8_t reworkd_plat_is_rec_armed(void) {
-    return (*(volatile const uint8_t *)(REWORKD_RAM_SYNTH_STATE_ADDR + 0x60u) != 0u) ? 1u : 0u;
 }
 static inline uint8_t reworkd_plat_now_4ms(void) {
     return (uint8_t)((*(volatile const uint32_t *)(0x20000208u + 0x0Cu)) >> 3u);
@@ -149,7 +145,6 @@ uint8_t  reworkd_plat_get_touch_octave(void);
 void     reworkd_plat_set_dsp_cutoff_raw(uint32_t pwm_word);
 void     reworkd_plat_set_dsp_vca_mod(int32_t amp_offset);
 uint8_t  reworkd_plat_is_playing(void);
-uint8_t  reworkd_plat_is_rec_armed(void);
 uint8_t  reworkd_plat_now_4ms(void);
 uint8_t  reworkd_plat_now_16ms(void);
 uint8_t  reworkd_plat_get_seq_step(void);
@@ -217,7 +212,6 @@ uint8_t     reworkd_vco_assign_hook(uint32_t vco_idx, uint32_t note_q8, uint32_t
 uint8_t     reworkd_touch_arp_ingest(uint16_t touch_mask, uint16_t prev_mask, uint8_t ui_mode);
 void        reworkd_voice_flush_all(void);
 void        reworkd_arp_set_enable(uint8_t enable);
-void        reworkd_arp_clear_rec_state(void);
 uint16_t    reworkd_sram_next_lfsr(reworkd_sram_t *s);
 
 /* reworkd_dsp_lfo_eg.c */

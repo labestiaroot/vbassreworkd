@@ -2,7 +2,7 @@
 """
 ARM Cortex-M3 (Toshiba TMPM330) Binary Emulator Test Suite using Unicorn Engine.
 
-Loads the compiled and patched firmware binary `build/volca_bass_reworkd.bin`
+Loads the compiled and patched firmware binary `dist/reworkd/volca_bass_reworkd.bin`
 (65,536 B) into an emulated Cortex-M3 (`UC_ARCH_ARM`, `UC_MODE_THUMB | UC_MODE_MCLASS`)
 and executes real Thumb-2 machine instructions byte-for-byte across 11 scenarios
 (T-EMU-01..T-EMU-11) to verify hooks, 18 trampolines, registers, stack headroom,
@@ -54,9 +54,9 @@ from unicorn.arm_const import (
     UC_ARM_REG_SP,
 )
 
-WORKSPACE_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_FW_BIN_PATH = WORKSPACE_ROOT / "build" / "volca_bass_reworkd.bin"
-DEFAULT_ELF_PATH = WORKSPACE_ROOT / "build" / "reworkd.elf"
+WORKSPACE_ROOT = Path(__file__).resolve().parents[2]
+FW_BIN_PATH = WORKSPACE_ROOT / "dist" / "reworkd" / "volca_bass_reworkd.bin"
+ELF_PATH = WORKSPACE_ROOT / "build" / "reworkd" / "reworkd.elf"
 
 # Toshiba TMPM330 / Volca Bass Memory Map
 FLASH_BASE = 0x00000000
@@ -110,7 +110,7 @@ WDT_WDMOD_ADDR = 0x40040000
 WDT_WDCR_ADDR = 0x40040004
 
 
-def resolve_elf_symbol(symbol_name: str, elf_path: Path = DEFAULT_ELF_PATH) -> int:
+def resolve_elf_symbol(symbol_name: str, elf_path: Path = ELF_PATH) -> int:
     """Resolve an ELF32 symbol's even Thumb address from .symtab."""
     if not elf_path.exists():
         raise FileNotFoundError(f"ELF file not found for symbol resolution: {elf_path}")
@@ -144,11 +144,10 @@ def resolve_elf_symbol(symbol_name: str, elf_path: Path = DEFAULT_ELF_PATH) -> i
 class Tmpm330Emulator:
     """Real Thumb-2 Cortex-M3 emulator for volca_bass_reworkd.bin."""
 
-    def __init__(self, fw_bytes: bytes, elf_path: Path = DEFAULT_ELF_PATH) -> None:
+    def __init__(self, fw_bytes: bytes) -> None:
         if len(fw_bytes) != FLASH_SIZE:
             raise AssertionError(f"Expected {FLASH_SIZE} B firmware, got {len(fw_bytes)} B")
         self.fw_bytes = fw_bytes
-        self.elf_path = elf_path
 
         self.uc = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
 
@@ -1071,7 +1070,7 @@ def test_emu_06_remaining_hooks(emu: Tmpm330Emulator) -> Dict[str, Any]:
     assert (emu.read_reworkd_sram()["glob_pending"] & 0x08) == 0, "Finger lift in menu did not clear LOCKOUT"
 
     # 4a-bis: ui_mode == 0x00 + Arp OFF + Unison -> falls back to FUN_00007d58 without calling reworkd_touch_arp_ingest
-    touch_arp_ingest_addr = resolve_elf_symbol("reworkd_touch_arp_ingest", emu.elf_path)
+    touch_arp_ingest_addr = resolve_elf_symbol("reworkd_touch_arp_ingest")
     emu.call_fn(0x00003AE8, (0, 80, 0))  # ensure arp_cfg bit 0 == 0 (Arp disabled)
     assert (emu.read_reworkd_sram()["arp_cfg"] & 0x01) == 0, "CC 80=0 did not clear arp_cfg bit 0"
     emu.write_u8(RAM_TOUCH_STATE + 0x0F, 0x00)
@@ -1233,7 +1232,8 @@ def test_emu_06_remaining_hooks(emu: Tmpm330Emulator) -> Dict[str, Any]:
     emu.call_fn(0x00003AE8, (0, 84, 0))
     assert (emu.read_reworkd_sram()["arp_cfg"] & 0x40) == 0
 
-    # 4f: Arp-Rec-16 end-to-end binary execution
+    # 4f: Removed Arp-Rec-16 -- no auto-start, no 16-step auto-disarm/flush (Wave 2 SoD)
+    # (a) Stopped + REC armed + touch does NOT call FUN_00002FB4 (playing stays 0).
     emu.reset_sram()
     emu.seed_glob_record(flags=0x0061, midi_ch=0)
     emu.call_fn(0x00003AE8, (0, 80, 127))  # Arp ON
@@ -1247,13 +1247,37 @@ def test_emu_06_remaining_hooks(emu: Tmpm330Emulator) -> Dict[str, Any]:
 
     emu.clear_trace()
     sp_b, sp_a = emu.run_range(0x00001A51, 0x00001A54, regs={UC_ARM_REG_R0: 0x0001, UC_ARM_REG_R1: 0})
-    assert sp_a == sp_b, "Arp-Rec-16 touch SP mismatch"
-    assert len(emu.events_named("FUN_00002fb4")) == 1, "Arp-Rec-16 did not auto-start playback"
-    assert emu.read_u8(RAM_SYNTH_STATE + 0x64) == 1
+    assert sp_a == sp_b, "Removed Arp-Rec-16 touch SP mismatch"
+    assert len(emu.events_named("FUN_00002fb4")) == 0, "Removed auto-start unexpectedly called FUN_00002FB4"
+    assert emu.read_u8(RAM_SYNTH_STATE + 0x64) == 0, "Stopped + REC armed + touch unexpectedly started PLAY"
+    assert emu.read_u8(RAM_SYNTH_STATE + 0x60) == 1
+    sram_4f_a = emu.read_reworkd_sram()
+    assert sram_4f_a["arp_count"] == 1, "Touch did not enqueue arp note"
+    assert (sram_4f_a["glob_pending"] & 0x04) == 0, "Removed REC state unexpectedly set"
+
+    # (b) Playing + Latch ON + 3-note chord + REC armed + 120 ticks stays latched.
+    emu.reset_sram()
+    emu.seed_glob_record(flags=0x0061, midi_ch=0)
+    emu.call_fn(0x00003AE8, (0, 80, 127))  # Arp ON
+    emu.call_fn(0x00003AE8, (0, 81, 0))    # Up
+    emu.call_fn(0x00003AE8, (0, 83, 64))   # 1/16 = 6 ticks/step
+    emu.call_fn(0x00003AE8, (0, 84, 127))  # Latch ON
+    assert (emu.read_reworkd_sram()["arp_cfg"] & 0x40) == 0x40
+    emu.write_u8(RAM_SYNTH_STATE + 0x64, 1)        # PLAY playing
+    emu.write_u8(RAM_SYNTH_STATE + 0x60, 1)        # REC armed
+    emu.write_u8(RAM_TOUCH_STATE + 0x0F, 0x00)
+    emu.write_u16(RAM_TOUCH_STATE + 0x14, 0x0000)
+    for _note in (48, 52, 55):
+        emu.call_fn(0x00003BFA, (0, _note, 100))
+    for _note in (48, 52, 55):
+        emu.call_fn(0x00003C18, (0, _note))
+    sram_4f_b = emu.read_reworkd_sram()
+    assert sram_4f_b["arp_count"] == 3, "Latch did not hold 3-note chord"
+    assert (sram_4f_b["arp_div"] & 0x40) == 0x40
 
     emu.write_u8(RAM_CLOCK_ENGINE + 0x0E, 1)
     emu.clear_trace()
-    for _ in range(90):
+    for _ in range(120):
         sp_b, sp_a = emu.run_range(
             0x00002D35,
             0x00002D38,
@@ -1265,12 +1289,12 @@ def test_emu_06_remaining_hooks(emu: Tmpm330Emulator) -> Dict[str, Any]:
                 UC_ARM_REG_R8: 1,
             },
         )
-        assert sp_a == sp_b, "Arp-Rec-16 clock tick SP mismatch"
-    assert len(emu.events_named("FUN_00006230")) == 1, "Arp-Rec-16 did not disarm REC after 16 steps"
-    assert emu.read_u8(RAM_SYNTH_STATE + 0x60) == 0
+        assert sp_a == sp_b, "Removed Arp-Rec-16 clock tick SP mismatch"
+    assert len(emu.events_named("FUN_00006230")) == 0, "Removed auto-disarm unexpectedly called FUN_00006230"
+    assert emu.read_u8(RAM_SYNTH_STATE + 0x60) == 1, "REC disarmed despite removed Arp-Rec-16"
     sram_4f = emu.read_reworkd_sram()
-    assert sram_4f["arp_count"] == 0, "Arp-Rec-16 did not flush arp_count"
-    assert (sram_4f["glob_pending"] & 0x04) == 0, "Arp-Rec-16 did not clear REWORKD_PEND_ARP_REC_ACTIVE"
+    assert sram_4f["arp_count"] == 3, "Latched chord flushed despite removed Arp-Rec-16"
+    assert (sram_4f["glob_pending"] & 0x04) == 0
 
     # 5. Step TX 0x51AA -> bl 0xB828
     pat = bytearray(256)
@@ -2502,15 +2526,12 @@ def test_emu_11_real_silicon_post_exit_leds_7seg_flash(emu: Tmpm330Emulator) -> 
     return {"subScenarios": len(results), "results": results}
 
 
-def run_all(bin_path: Path = DEFAULT_FW_BIN_PATH) -> Dict[str, Any]:
-    if not bin_path.exists():
-        raise FileNotFoundError(f"Firmware binary not found: {bin_path}")
+def run_all() -> Dict[str, Any]:
+    if not FW_BIN_PATH.exists():
+        raise FileNotFoundError(f"Firmware binary not found: {FW_BIN_PATH}")
 
-    candidate_elf = bin_path.parent / "reworkd.elf"
-    elf_path = candidate_elf if candidate_elf.exists() else DEFAULT_ELF_PATH
-
-    fw_bytes = bin_path.read_bytes()
-    emu = Tmpm330Emulator(fw_bytes, elf_path=elf_path)
+    fw_bytes = FW_BIN_PATH.read_bytes()
+    emu = Tmpm330Emulator(fw_bytes)
 
     scenarios = [
         ("T-EMU-01", "Reset & WDT Disable", test_emu_01_reset_wdt),
@@ -2541,7 +2562,7 @@ def run_all(bin_path: Path = DEFAULT_FW_BIN_PATH) -> Dict[str, Any]:
         "ok": passed == len(scenarios),
         "passed": passed,
         "total": len(scenarios),
-        "firmwarePath": str(bin_path),
+        "firmwarePath": str(FW_BIN_PATH),
         "firmwareBytes": len(fw_bytes),
         "minSp": hex(emu.min_sp),
         "maxIsrInsns": max_isr_insns,
@@ -2553,16 +2574,10 @@ def run_all(bin_path: Path = DEFAULT_FW_BIN_PATH) -> Dict[str, Any]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="ARM Cortex-M3 Unicorn binary emulator QA suite")
-    parser.add_argument(
-        "--bin",
-        type=Path,
-        default=DEFAULT_FW_BIN_PATH,
-        help="Path to patched 64 KB firmware binary (default: build/volca_bass_reworkd.bin)",
-    )
     parser.add_argument("--json", action="store_true", help="Emit JSON report")
     args = parser.parse_args()
 
-    report = run_all(args.bin.resolve())
+    report = run_all()
     if args.json:
         print(json.dumps(report, indent=2))
     else:

@@ -2,7 +2,7 @@
 
 > [!CAUTION]
 > **BETA / WIP (`Live Hardware Beta`) — NO WARRANTY — FLASH AT YOUR OWN RISK.**
-> FSK flashing, boot, Global Menu `Steps 1..16`, the 16-key touch strip (with anti-stuck & `STEP REC` hardening), the Arpeggiator (`Latch-on-Play`, `Arp-Rec-16`), and touch `Poly3` have been **verified live on a physical Korg Volca Bass**. The **Live Mk2 Menu Pro (`Double-Tap FUNC`)** — including cold-boot readiness (works immediately after power-on before any MIDI traffic), `440 ms` double-tap tolerance, Staged Draft, Bar-End Apply (with reopen-pending commit & sustained-note preservation), `STEP MODE` Live Switch (`1.5 s` resetting debounce), Dual `FUNC` (plus clean `FUNC + PLAY/REC` exit), `MEMORY` (`rLd ` entry-state reload, `----` disabled on `1..8`, `I M1..M8` sound-only import), clean post-exit LED/`STEP MODE`/`REC` & timed 7-segment restoration, Pattern Slot 1 preservation during `REC` saves, touch paraphonic semantics, and Per-Memory `M1..M8` Save — is **Emulator-Verified (see [`EMULATION-REPORT.md`](./EMULATION-REPORT.md)) and Ready for Live Hardware Test**. **External MIDI DIN IN / OUT has still NOT been tested on physical hardware (`UNTESTED LIVE`)** — all MIDI-only CCs, `Multi-3Ch`, and MIDI clock sync are verified in emulation only. Read [`DISCLAIMER.md`](./DISCLAIMER.md) before flashing.
+> FSK flashing, boot, Global Menu `Steps 1..16`, the 16-key touch strip (with anti-stuck & `STEP REC` hardening), the Arpeggiator (`Latch-on-Play` + native `REC` overdub), and touch `Poly3` have been **verified live on a physical Korg Volca Bass**. The **Live Mk2 Menu Pro (`Double-Tap FUNC`)** — including cold-boot readiness (works immediately after power-on before any MIDI traffic), `440 ms` double-tap tolerance, Staged Draft, Bar-End Apply (with reopen-pending commit & sustained-note preservation), `STEP MODE` Live Switch (`1.5 s` resetting debounce), Dual `FUNC` (plus clean `FUNC + PLAY/REC` exit), `MEMORY` (`rLd ` entry-state reload, `----` disabled on `1..8`, `I M1..M8` sound-only import), clean post-exit LED/`STEP MODE`/`REC` & timed 7-segment restoration, Pattern Slot 1 preservation during `REC` saves, touch paraphonic semantics, and Per-Memory `M1..M8` Save — is **Emulator-Verified (see [`EMULATION-REPORT.md`](./EMULATION-REPORT.md)) and Ready for Live Hardware Test**. **External MIDI DIN IN / OUT has still NOT been tested on physical hardware (`UNTESTED LIVE`)** — all MIDI-only CCs, `Multi-3Ch`, and MIDI clock sync are verified in emulation only. Read [`DISCLAIMER.md`](./DISCLAIMER.md) before flashing.
 
 `REWORKD v2.0` ("**Volca Bass mk2**") follows a **single rolling `v2.0` (`2.00`) version policy**: assets are replaced in-place under the same `v2.0` tag as fixes land. **Always verify your `.wav` SHA-256 against the release `SHA256SUMS.txt` before flashing**—two downloads of the same tag on different dates may differ. Every new feature starts disabled (`0`) in the extended Global Menu (`FUNC + Power`) so your Volca Bass behaves like stock `v1.02` until you enable the modes you want.
 
@@ -26,13 +26,11 @@ Just flashed `REWORKD v2.0`? Try these three live-verified workflows right on th
 4. Want to audition while tweaking? Press **`STEP MODE`** (`LIon`) so edits queue a **Bar-End Apply** after `1.5 s` without touching anything (each edit resets the `1.5 s` timer, and structural changes only cut notes when voice topology changes)—or press **`REC`** to save straight into your active Memory slot (`M1..M8` — e.g. **`S M1`**) at Bar-End and exit, or press **`PLAY`** (**`LIVE`**) to apply at Bar-End just for this jam.
 5. Press **`PLAY`** (or clock via `SYNC IN`) and play a 2- or 3-note chord on the touch strip—**Latch-on-Play** keeps grooving in sync and auto-flushes as soon as you stop **`PLAY`**.
 
-### 3. Record a 16-Step Arp Riff in One Take (`Arp-Rec-16`) *(Verified Live)*
-1. Enable **Step `9`** (**`ArP1`**) in `FUNC + Power` (keep Latch either `Ltc0` or `Ltc1`).
-2. On the main panel (stopped or already playing), tap **`REC`** to arm recording.
-3. Hold a chord on the 16-key touch strip:
-   - If stopped, `REWORKD` automatically starts **`PLAY`** from Step 1.
-   - It writes **16 exact Arpeggiator steps** into your active sequencer pattern.
-   - At **Step 16**, `REWORKD` automatically disarms **`REC`** and flushes the Arp so your new 16-step sequence loops cleanly!
+### 3. Record an Arp Riff with Native `REC` Overdub *(Manual Control)*
+1. Enable **Step `9`** (**`ArP1`**) and **Step `10`** (**`Ltc1`**) in `FUNC + Power` (or via Mk2 Menu Pro Pads `1` & `5`).
+2. Press **`PLAY`** and play a 3-note chord on the 16-key touch strip — **Latch-on-Play** holds your arpeggiated groove in sync.
+3. Tap **`REC`** whenever you want to capture the running arp into the active sequencer pattern (native stock overdub — your latched chord keeps playing untouched without auto-flushing).
+4. Tap **`REC`** again when you're happy with the take to disarm recording, or press **`PLAY`** to stop and auto-flush Latch.
 
 ---
 
@@ -190,7 +188,7 @@ In paraphonic modes (`Poly3`, `VcoCycle`, `Chord`, `Multi-3Ch`):
 
 ## 3. Built-in Clock-Synced Arpeggiator (`CC 80..87`, `CC 119`)
 
-The arpeggiator queues up to `16` notes and runs locked to `24 PPQN` (internal clock, `SYNC IN`, or MIDI Clock). Panel touch operation (`ArP1`, Latch-on-Play, and `Arp-Rec-16`) is **verified live on hardware**; the Live Mk2 Menu Latch toggle (Pad 5 `Ltc1`/`Ltc0`), MIDI CCs, and External MIDI IN/OUT are verified in emulation/host tests and await live hardware confirmation.
+The arpeggiator queues up to `16` notes and runs locked to `24 PPQN` (internal clock, `SYNC IN`, or MIDI Clock). Panel touch operation (`ArP1` and `Latch-on-Play`) is **verified live on hardware**; the Live Mk2 Menu Latch toggle (Pad 5 `Ltc1`/`Ltc0`), MIDI CCs, and External MIDI IN/OUT are verified in emulation/host tests and await live hardware confirmation.
 
 | CC # | Parameter | Values | Behavior |
 | :---: | :--- | :--- | :--- |
@@ -204,23 +202,12 @@ The arpeggiator queues up to `16` notes and runs locked to `24 PPQN` (internal c
 | **`87`** | **MIDI TX Echo** | `0..63`: Local · `64..127`: MIDI OUT Echo | Emits arpeggiated `Note-On` / `Note-Off` messages on MIDI OUT when enabled *(Untested live)*. |
 | **`119`** | **Flush / Panic** | `127`: Flush | Clears arp queues, releases Latch, and triggers `All Notes Off`. |
 
-### 3.1 Live Touch Arp Workflow: Latch-on-Play, Mk2 Menu Pad 5 & `Arp-Rec-16`
+### 3.1 Live Touch Arp Workflow: Latch-on-Play, Mk2 Menu Pad 5 & Native `REC` Overdub
 
 - **16-Key Touch Strip *(Verified Live)*:** When the arpeggiator is enabled (`ArP1`, Mk2 Menu Pad 1, or `CC 80 >= 64`), pressing touch keys `1..16` in normal Play mode feeds notes directly into the arpeggiator queue.
 - **Latch-on-Play (`PLAY` Required) *(Verified Live)*:** Arp Latch (`Ltc1` or `CC 84 >= 64`) **only holds notes while `PLAY` is running**. While stopped, releasing keys behaves momentarily; stopping `PLAY` while notes are latched automatically flushes the arp buffer and silences active notes.
 - **Panel Latch Toggle (Live Mk2 Menu Pro Pad 5) *(Emulator-Verified · Ready for Live Test)*:** Double-tap **`FUNC`** (`Mh2 `), short-tap **Pad `5`** to flip between **`Ltc1`** (Latch On) and **`Ltc0`** (Latch Off) in your staged draft, and press **`PLAY`** (`LIVE`, Bar-End) to apply temporarily, **`REC`** (`S M1..S M8`, Bar-End) to save per memory slot, or **`STEP MODE`** (`LIon`) for `1.5 s` debounced Live Apply. (You can also set boot Latch via Global Step `10` or `CC 84`.)
-- **`Arp-Rec-16` (Arpeggiator -> Internal 16-Step Sequencer) *(Verified Live)*:** Arm **`REC`** (while stopped or playing) and play a chord on the 16-key touch keyboard:
-  1. If `PLAY` is stopped, `REWORKD` automatically starts **`PLAY`** from Step 1.
-  2. The sequencer records **16 exact Arp steps** into the active pattern.
-  3. At **Step 16**, `REWORKD` automatically disarms **`REC`** and flushes the Arp so your freshly recorded 16-step sequence loops cleanly without overlapping notes. *(Manually disarming `REC` or stopping `PLAY` earlier cleanly cancels `Arp-Rec-16`.)*
-
-```mermaid
-flowchart LR
-    ARM["Arm REC (Stopped or Playing)"] -->|"Play Chord on Touch Keyboard"| START["Auto-Start PLAY from Step 1 (if Stopped)"]
-    START -->|"24 PPQN Clock Steps 1..16"| REC16["Record 16 Exact Arp Steps into Active Pattern"]
-    REC16 -->|"Step 16 Reached"| DISARM["Auto-Disarm REC + Flush Arp"]
-    DISARM --> LOOP["16-Step Pattern Loops Cleanly"]
-```
+- **Native `REC` Overdub (No Auto-Record Interception):** `REWORKD` passes the front-panel **`REC`** button straight through to stock Volca Bass recording. Hold or latch any chord while `PLAY` is running and tap **`REC`** whenever you want to record into the sequencer — `REWORKD` will **not** force-start `PLAY` on first touch while stopped and will **not** prematurely disarm `REC` or flush your latched chord. Tap **`REC`** again (or stop `PLAY`) when finished.
 
 ### 3.2 Touch Strip Anti-Stuck & `STEP REC` Hardening *(Verified Live)*
 
